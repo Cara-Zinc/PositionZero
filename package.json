@@ -11,7 +11,6 @@
     "postinstall": "node scripts/copy-runtime-assets.mjs && node scripts/build-opening-book.mjs",
     "design:skins": "vite-node scripts/build-skin-preview.ts",
     "sync:assets": "node scripts/copy-runtime-assets.mjs",
-    "setup:stockfish": "sh scripts/install-stockfish.sh",
     "tauri": "tauri"
   },
   "dependencies": {

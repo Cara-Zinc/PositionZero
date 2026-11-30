@@ -4,9 +4,11 @@
 
 ![Position Zero Chess Study Lab in black-and-white ink, with a chessboard and the PZ—0001 training card beside a two-panel window](design/position-zero-poster.webp)
 
-POSITION ZERO is a local-first chess study app for Apple Silicon Macs. It turns
-games and screenshots into numbered studies with Stockfish analysis, verifiable
-coaching notes, and active-recall cards.
+POSITION ZERO is a local-first chess teaching and study app. It turns PGN
+games, FEN strings, and board screenshots into numbered studies backed by the
+**Queen teaching API (`queen_pawn-8`: LC0 BT5 policy/WDL + SmolLM3 chess
+explanation model)** for guided problem solving, side-by-side move comparison,
+interactive critical lines, and active-recall cards.
 
 ## Launch the built app
 
@@ -19,8 +21,24 @@ open "src-tauri/target/release/bundle/macos/POSITION ZERO.app"
 You can also open the same path in Finder and double-click `POSITION ZERO.app`.
 Because this personal build is unsigned and unnotarized, macOS may block its
 first launch. If that happens, Control-click the app, choose **Open**, then
-confirm **Open** once more. Do not move the app out of its bundle directory
-without rebuilding it.
+confirm **Open** once more.
+
+Studies, screenshots, training cards, and cached Queen explanations are stored
+locally in SQLite. Position evaluation and coaching connect over HTTP to a
+running Queen API server (default `http://127.0.0.1:18765`).
+
+## Connecting to the Queen server
+
+Start the Queen API on your GPU host (see [server/queen-api/README.md](server/queen-api/README.md)), or forward it
+to your desktop machine over SSH:
+
+```sh
+ssh -N -L 18765:127.0.0.1:18765 <user>@<gpu-server>
+```
+
+Once connected, the `QUEEN COACH` panel displays `READY`. You can point the
+client to another host or port in the collapsible `QUEEN SERVER` bar at the
+bottom of the coach panel.
 
 ## What works
 
@@ -28,59 +46,62 @@ without rebuilding it.
   comments, NAGs, and variations.
 - Full-FEN import and local screenshot-to-FEN recognition with an explicit
   board correction and metadata confirmation step.
-- Bundled Stockfish 18 UCI sidecar with Quick, Scan, and Deep profiles,
-  MultiPV streaming, cancellation, WDL grading, and SQLite analysis caching.
-- A collapsible `ENGINE SETTINGS` panel exposes Threads, Hash (MiB), MultiPV,
-  and fixed search depth; depth 0 uses the selected time limit.
-- Offline ECO/opening names compiled from the Lichess CC0 opening dataset;
-  game scans begin at the first departure from known theory.
-- Numbered studies, notes, player alias recognition, PGN export, suggested
-  training-card positions, and Again/Hard/Good review scheduling.
-- Swappable board skins: `mono` hatch, `auction` parchment/oxblood/brass,
-  `court` porcelain/celadon, and `noir` charcoal/bone/brass, each with a day and
-  a night palette that is remembered between launches. See `design/board-skins.md`.
-
-The app makes no network requests at runtime. Network access is only needed
-while installing dependencies and downloading the verified Stockfish binary.
-
-After launch, the `LOCAL ENGINE` panel should show `READY` within a few
-seconds. If it shows `STARTING`, wait for the UCI handshake. If it shows
-`ERROR` or `STOPPED`, use `RESTART ENGINE`; the app also polls the engine every
-three seconds and retries after an unexpected exit.
+- **Pedagogical dual-mode Queen coach (`Solve first` / `Explore`)**:
+  - **`Solve first`**: keeps answers and arrows hidden until requested, with a
+    3-step hint ladder (`1 · Which piece?`, `2 · Candidates` without rank/score
+    spoilers, and `Show answer`).
+  - **Instant move grading & non-spoiler retry**: each board move is graded in
+    milliseconds using `/v1/policy` (`Best move`, `Good move`, `Inaccuracy`,
+    `Mistake`, `Blunder`). Mistakes in Solve mode offer **`↺ Undo & retry`**
+    alongside **`Ask Queen why`** before spoiling the best line.
+  - **`Explore`**: merges Queen's recommended moves (`best_move` and
+    `promising_moves`) with LC0 Top-K candidates, and supports single or batched
+    (`/v1/evaluate-move`) comparison of opponent refutations and explanations.
+  - **Interactive numbered lines**: click any move chip in Queen's critical
+    line or refutation to step to that position on the board.
+  - **On-demand reasoning + SQLite caching**: `/v1/analyze` and
+    `/v1/evaluate-move` explanations are triggered on demand (or automatically
+    when `Ask automatically` is enabled) and cached locally (256 MiB soft cap).
+- **Fast whole-game scan (`Scan game`)**: scans non-book moves concurrently via
+  `/v1/policy` in seconds, flagging inaccuracies/mistakes/blunders so you can
+  jump straight to critical moments and ask Queen why.
+- Offline ECO/opening names compiled from the Lichess CC0 opening dataset.
+- Numbered studies, notes, player alias recognition, PGN export, and active-recall
+  training cards (board auto-oriented to the side to move) with Again/Hard/Good
+  SRS scheduling.
+- Swappable 2D board skins (`mono`, `auction`, `court`, `noir` with day/night
+  palettes) and a toggleable 2D / 3D classic board view.
 
 ## Development
 
-Requirements: macOS on Apple Silicon, Xcode command-line tools, Rust, and a
-current Node.js runtime.
+Requirements: Node.js, npm, Rust toolchain (for Tauri builds on macOS/desktop),
+and a running Queen API instance for live coaching.
 
 ```sh
 npm install
-npm run setup:stockfish
 npm test
+npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run tauri dev
 ```
 
-Create the local `.app` bundle with:
+Create the macOS `.app` bundle with:
 
 ```sh
 npm run tauri build
 ```
 
-The build is intentionally unsigned and unnotarized. App data is stored in the
-Tauri application data directory as `position-zero.db`. Engine cache entries
-have a 256 MiB soft limit and can be cleared from the position index.
+App data is stored in the Tauri application data directory as `position-zero.db`.
+Queen explanation cache entries have a 256 MiB soft limit and can be cleared from
+the position index footer (`CLEAR CACHE`).
 
 ## Runtime resources
 
 - `public/models/chess-tiles-v2.onnx` and `public/ort/*.wasm` are generated by
   `npm install` from the installed fenshot and onnxruntime packages.
+- `public/models/chess-classic/Chess.glb`: CC0 3D piece set (`third_party/chess-classic/README.md`).
 - `public/data/openings.json` is generated from the vendored CC0 TSV sources.
-- `src-tauri/binaries/stockfish-aarch64-apple-darwin` is installed by the
-  checksum-verifying setup script and is intentionally ignored by Git.
-- Background music is optional. To enable it in a local build, supply your own
-  MP3 files as `public/audio/bach-cello-suite-no-1-prelude-dark.mp3` and
-  `public/audio/focus-40hz.mp3`.
+- Background music is optional (`public/audio/*.mp3`).
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) before distributing a
 build outside your own machine.
