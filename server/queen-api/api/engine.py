@@ -175,6 +175,7 @@ class QueenAsyncService:
         self._encoder_lock = threading.Lock()
         self._sem = asyncio.Semaphore(max_concurrency)
         self._pending: queue.Queue = queue.Queue()
+        self._abort_queue: queue.Queue[str] = queue.Queue()
         self._futures: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
         self._stop_event = threading.Event()
         self._worker = threading.Thread(
@@ -193,11 +194,33 @@ class QueenAsyncService:
         if not fut.done():
             loop.call_soon_threadsafe(fut.set_exception, exc)
 
+    def _drain_aborts(self, engine: object) -> set[str]:
+        aborted: set[str] = set()
+        while True:
+            try:
+                aborted.add(self._abort_queue.get_nowait())
+            except queue.Empty:
+                break
+        for req_id, (_, fut) in list(self._futures.items()):
+            if fut.cancelled():
+                aborted.add(req_id)
+        active_aborts = [req_id for req_id in aborted if req_id in self._futures]
+        if active_aborts:
+            try:
+                engine.abort_request(active_aborts)
+            except Exception:
+                pass
+            self.generator.fl.drop_encoder_states(active_aborts)
+            for req_id in active_aborts:
+                self._futures.pop(req_id, None)
+        return aborted
+
     def _engine_loop(self) -> None:
         from vllm import TokensPrompt
 
         engine = self.generator.llm.llm_engine
         while not self._stop_event.is_set():
+            aborted = self._drain_aborts(engine)
             batch = []
             if not engine.has_unfinished_requests():
                 try:
@@ -210,7 +233,11 @@ class QueenAsyncService:
                 except queue.Empty:
                     break
 
+            aborted |= self._drain_aborts(engine)
+
             for req_id, prompt_ids, sampling, enc_state, loop, fut in batch:
+                if fut.cancelled() or req_id in aborted:
+                    continue
                 try:
                     self.generator.fl.set_encoder_states(req_id, enc_state)
                     self._futures[req_id] = (loop, fut)
@@ -222,12 +249,19 @@ class QueenAsyncService:
                 except Exception as exc:
                     self._fail_pending_item(req_id, loop, fut, exc)
 
+            self._drain_aborts(engine)
             if not engine.has_unfinished_requests():
                 continue
 
             try:
                 step_outputs = engine.step()
             except Exception as exc:
+                active_ids = list(self._futures.keys())
+                if active_ids:
+                    try:
+                        engine.abort_request(active_ids)
+                    except Exception:
+                        pass
                 for req_id, (loop, fut) in list(self._futures.items()):
                     self._fail_pending_item(req_id, loop, fut, exc)
                 continue
@@ -241,6 +275,15 @@ class QueenAsyncService:
                         loop, fut = entry
                         if not fut.done():
                             loop.call_soon_threadsafe(fut.set_result, out)
+
+        active_ids = list(self._futures.keys())
+        if active_ids:
+            try:
+                engine.abort_request(active_ids)
+            except Exception:
+                pass
+        for req_id, (loop, fut) in list(self._futures.items()):
+            self._fail_pending_item(req_id, loop, fut, RuntimeError("Queen service stopped"))
 
         while not self._pending.empty():
             try:
@@ -362,9 +405,15 @@ class QueenAsyncService:
         fut = loop.create_future()
         async with self._sem:
             self.active_requests += 1
+            queued = False
             try:
                 self._pending.put((req_id, prompt_ids, sampling, enc_state, loop, fut))
+                queued = True
                 final_out = await fut
+            except asyncio.CancelledError:
+                if queued:
+                    self._abort_queue.put(req_id)
+                raise
             finally:
                 self.active_requests -= 1
 

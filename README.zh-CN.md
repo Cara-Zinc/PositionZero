@@ -105,7 +105,7 @@ SQLite 数据库文件名为 `position-zero.db`，位于 Tauri 的应用数据�
 
 ### 右侧面板显示 `OFFLINE`
 
-请确认 GPU 主机已启动 Queen API（默认端口 `18765`），或本机已通过 `ssh -N -L 18765:127.0.0.1:18765 <user>@<gpu-server>` 映射端口，然后点击提示中的 `RETRY`。也可以在 `QUEEN SERVER` 折叠栏填入实际可访问的 `http://<host>:<port>`。
+请确认 GPU 主机已启动 Queen API（默认仅监听 `127.0.0.1:18765`），或本机已通过 `ssh -N -L 18765:127.0.0.1:18765 <user>@<gpu-server>` 映射端口，然后点击提示中的 `RETRY`。如需直连远端主机，可在服务端显式设置 `QUEEN_HOST=0.0.0.0` 并在 `QUEEN SERVER` 折叠栏填入地址；注意 macOS 打包版 `.app` 受 App Transport Security（ATS）约束，非 `127.0.0.1`/`localhost` 地址建议使用 HTTPS 或保持 SSH 隧道转发。
 
 ### 提示 `Queen is loading on the GPU`
 

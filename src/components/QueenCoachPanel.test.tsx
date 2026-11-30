@@ -109,6 +109,7 @@ function makeActions(overrides: Partial<QueenCoachActions> = {}): QueenCoachActi
     setAutoAsk: vi.fn(),
     setUrl: vi.fn(),
     reconnect: vi.fn(),
+    clearCache: vi.fn(),
     ...overrides,
   };
 }
@@ -155,7 +156,7 @@ describe("QueenCoachPanel", () => {
     rerender(
       <QueenCoachPanel
         fen={ITALIAN_BLACK}
-        coach={makeState({ mode: "solve", hintLevel: 2 })}
+        coach={makeState({ mode: "solve", hintLevel: 2, explanations: { f8c5: D5_REVIEW } })}
         actions={actions}
         insight={null}
         onPlayMove={vi.fn()}
@@ -166,6 +167,26 @@ describe("QueenCoachPanel", () => {
     );
     expect(screen.getByText("ONE OF THESE IS BEST")).toBeInTheDocument();
     expect(screen.queryByText(/LC0 50%/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /why \/ why not\?/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Opponent's best answer/i)).not.toBeInTheDocument();
+  });
+
+  it("disables per-candidate explanation button when Queen is not ready", () => {
+    render(
+      <QueenCoachPanel
+        fen={ITALIAN_BLACK}
+        coach={makeState({ mode: "explore", connection: "offline" })}
+        actions={makeActions()}
+        insight={null}
+        onPlayMove={vi.fn()}
+        onPlayLine={vi.fn()}
+        onMakeCard={vi.fn()}
+        canMakeCard={false}
+      />,
+    );
+    const explainButtons = screen.getAllByRole("button", { name: /why \/ why not\?/i });
+    expect(explainButtons.length).toBeGreaterThan(0);
+    for (const button of explainButtons) expect(button).toBeDisabled();
   });
 
   it("avoids spoiling the best move on a blunder in Solve mode and offers Undo & retry", () => {

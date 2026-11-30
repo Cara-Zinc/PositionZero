@@ -70,7 +70,7 @@ hf download princeton-nlp/queen_pawn-8 --local-dir ./queen_pawn-8
 
 ### 4.1 前台启动
 ```bash
-# 使用空闲 GPU（例如 GPU 0）启动，默认监听 0.0.0.0:18765
+# 使用空闲 GPU（例如 GPU 0）启动，默认仅监听本机回环 127.0.0.1:18765（推荐搭配 SSH 隧道使用）
 CUDA_VISIBLE_DEVICES=0 ./run_server.sh
 ```
 
@@ -79,7 +79,7 @@ CUDA_VISIBLE_DEVICES=0 ./run_server.sh
 # 方式 1：nohup 后台运行
 CUDA_VISIBLE_DEVICES=0 nohup ./run_server.sh > server.log 2>&1 &
 
-# 查看启动日志，看到 Uvicorn running on http://0.0.0.0:18765 即就绪
+# 查看启动日志，看到 Uvicorn running on http://127.0.0.1:18765 即就绪
 tail -f server.log
 
 # 方式 2：tmux 会话托管
@@ -96,14 +96,14 @@ pkill -f "python -m api.app"
 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `CUDA_VISIBLE_DEVICES` | `0` | 绑定的 GPU 卡号（仅支持单卡，多卡请启多实例做端口转发） |
-| `QUEEN_HOST` | `0.0.0.0` | 监听地址 |
+| `QUEEN_HOST` | `127.0.0.1` | 监听地址（默认仅监听本机回环以防局域网滥用；需直连局域网时显式设为 `0.0.0.0`） |
 | `QUEEN_PORT` | `18765` | 监听端口 |
 | `QUEEN_MODEL_DIR` | `./queen_pawn-8` | 模型权重目录（默认相对 `server/queen-api/queen_pawn-8`） |
 | `QUEEN_GPU_MEM_UTIL` | `0.28` | vLLM 显存占比（48G 卡上 `0.28` ≈ 13.4 GiB；24G 卡可设为 `0.55`） |
 | `QUEEN_MAX_NUM_SEQS` | `16` | vLLM 最大调度并发槽位数 |
 | `QUEEN_MAX_MODEL_LEN` | `2304` | 最大上下文长度（64 字符 prompt + 最大 2048 生成） |
 | `QUEEN_MAX_CONCURRENCY` | `12` | FastAPI 信号量限制的最大同时推理请求数 |
-| `QUEEN_CORS_ORIGINS` | `*` | 允许跨域访问的来源列表（逗号分隔，供桌面/Web 客户端如 POSITION ZERO 调用） |
+| `QUEEN_CORS_ORIGINS` | Tauri / 本地 Vite 来源 | 允许跨域访问的来源列表（默认放行 `tauri://localhost`、`http(s)://tauri.localhost`、`localhost:1421`、`localhost:5173`；可按需设为逗号分隔列表或 `*`） |
 | `PYTHON_BIN` | `.venv/bin/python` | 可选，指定 Python 解释器路径 |
 
 > **代理注意**：如果服务器设置了 `http_proxy` / `https_proxy`，本机调试 `127.0.0.1:18765` 时：

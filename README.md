@@ -38,7 +38,10 @@ ssh -N -L 18765:127.0.0.1:18765 <user>@<gpu-server>
 
 Once connected, the `QUEEN COACH` panel displays `READY`. You can point the
 client to another host or port in the collapsible `QUEEN SERVER` bar at the
-bottom of the coach panel.
+bottom of the coach panel (note: `run_server.sh` binds `127.0.0.1:18765` by
+default for safety, and on bundled macOS `.app` builds non-localhost plain
+`http://` hosts may be blocked by App Transport Security — prefer SSH tunneling
+or `https://`).
 
 ## What works
 

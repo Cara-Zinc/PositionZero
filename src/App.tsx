@@ -11,7 +11,7 @@ import { ReviewView } from "./components/ReviewView";
 import { applyBoardVariables, useThemeId } from "./lib/appearance";
 import { explainLine } from "./lib/coach";
 import { clampAnalysisCursor, cursorForStudy, fenAtCursor, movesThroughCursor } from "./lib/analysisHistory";
-import { clearPolicyMemo, queenPolicy } from "./lib/queen";
+import { isAbortError, queenPolicy } from "./lib/queen";
 import {
   historyAt, lineFromUci, mergeCandidates, principalLine, recommendedMove, severityFromLoss,
 } from "./lib/teaching";
@@ -61,6 +61,16 @@ export default function App() {
   const themeId = useThemeId();
   const appRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<number | null>(null);
+  const currentIdRef = useRef(current.id);
+  const scanControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    currentIdRef.current = current.id;
+    scanControllerRef.current?.abort();
+    scanControllerRef.current = null;
+    setScanProgress(null);
+    setEvaluations({});
+  }, [current.id]);
 
   const currentGame = useMemo<ImportedGame | null>(() => current.originalPgn ? {
     id: current.sourceGameId || current.id,
@@ -178,13 +188,13 @@ export default function App() {
     return played;
   }
 
-  /** A move the student makes on the board. If auto-ask is enabled, Queen also reviews it in full. */
+  /** A move the student makes on the board. If auto-ask is enabled in Explore mode, Queen also reviews it in full. */
   function movePiece(from: Square, to: Square): boolean {
     const piece = new Chess(current.currentFen).get(from);
     const promotes = piece?.type === "p" && (to[1] === "8" || to[1] === "1");
     const [move] = applyMoves([`${from}${to}${promotes ? "q" : ""}`]);
     if (!move) return false;
-    if (coach.autoAsk && coach.connection === "ready") {
+    if (coach.autoAsk && coach.mode === "explore" && coach.connection === "ready") {
       coachActions.reviewMove({ uci: move.uci, san: move.san, fenBefore: move.fenBefore, historyBefore: history });
     }
     return true;
@@ -254,10 +264,15 @@ export default function App() {
    */
   async function scanGame(): Promise<void> {
     if (!currentGame || scanProgress !== null) return;
+    const studyId = current.id;
+    const controller = new AbortController();
+    scanControllerRef.current?.abort();
+    scanControllerRef.current = controller;
     setEvaluations({});
     setScanProgress(0);
     const positions = [currentGame.startFen, ...currentGame.moves.map((move) => move.fenAfter)];
     const book: Record<string, OpeningRecord> = await loadOpeningBook().catch(() => ({}));
+    if (controller.signal.aborted || currentIdRef.current !== studyId) return;
     const firstNonBook = positions.findIndex((fen) => !book[epdKey(fen)]);
     const analysisStart = Math.max(0, firstNonBook < 0 ? positions.length - 1 : firstNonBook - 1);
     const results: Array<QueenPolicy | null> = Array(positions.length).fill(null);
@@ -267,16 +282,25 @@ export default function App() {
     const total = Math.max(1, queue.length);
     const worker = async () => {
       for (let index = queue.shift(); index !== undefined; index = queue.shift()) {
+        if (controller.signal.aborted) return;
         try {
-          results[index] = await queenPolicy(positions[index], positions.slice(Math.max(0, index - 7), index), 8);
+          results[index] = await queenPolicy(
+            positions[index],
+            positions.slice(Math.max(0, index - 7), index),
+            8,
+            controller.signal,
+          );
         } catch (error) {
-          failure = error;
+          if (!isAbortError(error)) failure = error;
         }
         done += 1;
-        setScanProgress(Math.min(1, done / total));
+        if (!controller.signal.aborted && currentIdRef.current === studyId) {
+          setScanProgress(Math.min(1, done / total));
+        }
       }
     };
     await Promise.all(Array.from({ length: 4 }, worker));
+    if (controller.signal.aborted || currentIdRef.current !== studyId) return;
     const next: Record<number, MoveEvaluation> = {};
     const playerTag = current.tags.find((tag) => tag.startsWith("player:")) || "player:both";
     currentGame.moves.forEach((move, index) => {
@@ -300,6 +324,7 @@ export default function App() {
         bestMoveSan: before.lc0_top_moves[0]?.san ?? null,
       };
     });
+    if (scanControllerRef.current === controller) scanControllerRef.current = null;
     setEvaluations(next);
     setScanProgress(null);
     if (failure && !Object.keys(next).length) window.alert(`Scan failed: ${failure instanceof Error ? failure.message : String(failure)}`);
@@ -370,7 +395,7 @@ export default function App() {
             <small>{study.sourceType} · {study.tags[0] || "unclassified"}</small>
           </button>)}
         </div>
-        <div className="index-footer"><button type="button" className="new-position" onClick={() => setImportOpen(true)}>＋ New material</button><button type="button" onClick={() => { clearPolicyMemo(); void clearAnalysisCache(); }}>Clear cache</button></div>
+        <div className="index-footer"><button type="button" className="new-position" onClick={() => setImportOpen(true)}>＋ New material</button><button type="button" onClick={() => { coachActions.clearCache(); void clearAnalysisCache(); }}>Clear cache</button></div>
       </aside>
 
       <main className={`laboratory${boardMode === "3d" ? " has-3d-board" : ""}`}>

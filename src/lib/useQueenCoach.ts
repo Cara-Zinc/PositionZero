@@ -58,6 +58,7 @@ export interface QueenCoachActions {
   setAutoAsk: (value: boolean) => void;
   setUrl: (url: string) => void;
   reconnect: () => void;
+  clearCache: () => void;
 }
 
 function message(error: unknown): string {
@@ -237,12 +238,13 @@ export function useQueenCoach(fen: string, history: string[], lastMove: CoachMov
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [analysisKey, analyses, fen, historyKey, finishJob, startJob]);
 
-  // ---- optional auto-ask: one Queen request per position you stay on ----------
+  // ---- optional auto-ask: one Queen request per position when exploring -----
+  const revealed = mode === "explore" || hintLevel >= 3;
   useEffect(() => {
-    if (!autoAsk || !ready || analyses[analysisKey]) return;
+    if (!autoAsk || !ready || !revealed || analyses[analysisKey]) return;
     const timer = window.setTimeout(ask, 900);
     return () => window.clearTimeout(timer);
-  }, [autoAsk, ready, analysisKey, analyses, ask]);
+  }, [autoAsk, ready, revealed, analysisKey, analyses, ask]);
 
   /** Queen reviews `move` and, if it was not the recommendation, the recommended move too. */
   const reviewMove = useCallback((move: CoachMove) => {
@@ -256,7 +258,9 @@ export function useQueenCoach(fen: string, history: string[], lastMove: CoachMov
 
   const lastKeys = lastMove ? [
     reviewCacheKey(lastMove.fenBefore, lastMove.uci, lastMove.historyBefore),
-    lastMoveBest ? reviewCacheKey(lastMove.fenBefore, lastMoveBest.uci, lastMove.historyBefore) : "",
+    lastMoveBest && lastMoveBest.uci !== lastMove.uci
+      ? reviewCacheKey(lastMove.fenBefore, lastMoveBest.uci, lastMove.historyBefore)
+      : "",
   ] : ["", ""];
 
   const state = useMemo<QueenCoachState>(() => {
@@ -307,8 +311,26 @@ export function useQueenCoach(fen: string, history: string[], lastMove: CoachMov
     setMode,
     setHintLevel,
     setAutoAsk,
-    setUrl: (next) => { clearPolicyMemo(); setUrlState(setQueenUrl(next)); setConnection("connecting"); setPolicies({}); setPolicyErrors({}); },
+    setUrl: (next) => {
+      for (const controller of controllers.current.values()) controller.abort();
+      controllers.current.clear();
+      clearPolicyMemo();
+      setUrlState(setQueenUrl(next));
+      setConnection("connecting");
+      setPolicies({});
+      setPolicyErrors({});
+      setJobs({});
+      setErrors({});
+    },
     reconnect: () => { setConnection("connecting"); setHealthTick((tick) => tick + 1); },
+    clearCache: () => {
+      clearPolicyMemo();
+      setPolicies({});
+      setPolicyErrors({});
+      setAnalyses({});
+      setReviews({});
+      setErrors({});
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [ask, analysisKey, runExplain, fen, historyKey, reviewLastMove, reviewMove, lastKeys[0], lastKeys[1]]);
 

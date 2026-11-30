@@ -1,12 +1,16 @@
 """FastAPI entrypoint for the Queen chess teaching API."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
+from collections.abc import Awaitable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import TypeVar
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.engine import QueenAsyncService
@@ -21,7 +25,17 @@ from api.schemas import (
 )
 
 _DEFAULT_MODEL_DIR = str(Path(__file__).resolve().parent.parent / "queen_pawn-8")
+_DEFAULT_CORS_ORIGINS = (
+    "tauri://localhost,"
+    "http://tauri.localhost,"
+    "https://tauri.localhost,"
+    "http://localhost:1421,"
+    "http://127.0.0.1:1421,"
+    "http://localhost:5173,"
+    "http://127.0.0.1:5173"
+)
 _service: QueenAsyncService | None = None
+_T = TypeVar("_T")
 
 
 @asynccontextmanager
@@ -52,8 +66,12 @@ app = FastAPI(
 )
 
 # Desktop/web clients (e.g. POSITION ZERO's Tauri webview at tauri://localhost or the
-# Vite dev server) call this API cross-origin. Override with a comma-separated list.
-_cors_origins = [o.strip() for o in os.environ.get("QUEEN_CORS_ORIGINS", "*").split(",") if o.strip()]
+# Vite dev server) call this API cross-origin. Override with a comma-separated list or "*".
+_cors_origins = [
+    o.strip()
+    for o in os.environ.get("QUEEN_CORS_ORIGINS", _DEFAULT_CORS_ORIGINS).split(",")
+    if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -66,6 +84,30 @@ def _require_service() -> QueenAsyncService:
     if _service is None:
         raise HTTPException(status_code=503, detail="Queen service is still initializing.")
     return _service
+
+
+async def _run_until_disconnect(request: Request, coro: Awaitable[_T]) -> _T | Response:
+    """Run a slow GPU coroutine, cancelling it (and aborting vLLM work) if the client disconnects."""
+    task = asyncio.create_task(coro)
+
+    async def _watch_disconnect() -> None:
+        while not task.done():
+            if await request.is_disconnected():
+                task.cancel()
+                return
+            await asyncio.sleep(0.25)
+
+    watcher = asyncio.create_task(_watch_disconnect())
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if await request.is_disconnected():
+            return Response(status_code=499)
+        raise
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -93,10 +135,10 @@ async def health() -> HealthResponse:
 
 
 @app.post("/v1/analyze", response_model=AnalyzeResponse)
-async def analyze(req: AnalyzeRequest) -> AnalyzeResponse:
+async def analyze(req: AnalyzeRequest, request: Request) -> AnalyzeResponse | Response:
     svc = _require_service()
     try:
-        return await svc.analyze(req)
+        return await _run_until_disconnect(request, svc.analyze(req))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -111,16 +153,16 @@ async def policy(req: PolicyRequest) -> PolicyResponse:
 
 
 @app.post("/v1/evaluate-move", response_model=EvaluateMoveResponse)
-async def evaluate_move(req: EvaluateMoveRequest) -> EvaluateMoveResponse:
+async def evaluate_move(req: EvaluateMoveRequest, request: Request) -> EvaluateMoveResponse | Response:
     svc = _require_service()
     try:
-        return await svc.evaluate_move(req)
+        return await _run_until_disconnect(request, svc.evaluate_move(req))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 if __name__ == "__main__":
-    host = os.environ.get("QUEEN_HOST", "0.0.0.0")
+    host = os.environ.get("QUEEN_HOST", "127.0.0.1")
     port = int(os.environ.get("QUEEN_PORT", "18765"))
     # Must stay single-worker because Flamingo cross-attention states ride an in-process registry.
     uvicorn.run(app, host=host, port=port, workers=1)

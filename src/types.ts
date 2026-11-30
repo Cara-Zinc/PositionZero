@@ -1,28 +1,10 @@
 export type Color = "w" | "b";
 export type Severity = "info" | "inaccuracy" | "mistake" | "blunder";
-export type EngineProfileName = "quick" | "scan" | "deep";
-
-export interface EngineSettings {
-  threads: number;
-  hashMb: number;
-  multiPv: number;
-  depth: number;
-}
 
 export interface Wdl {
   win: number;
   draw: number;
   loss: number;
-}
-
-export interface AnalysisRequest {
-  fen: string;
-  profile: EngineProfileName;
-  multiPv: number;
-  timeLimitMs: number;
-  threads?: number;
-  hashMb?: number;
-  depth?: number;
 }
 
 export interface AnalysisLine {
@@ -36,24 +18,6 @@ export interface AnalysisLine {
   nps: number;
   hashFull: number;
   pvUci: string[];
-}
-
-export interface EngineStatus {
-  state: "stopped" | "starting" | "ready" | "thinking" | "error";
-  engineName: string | null;
-  currentJobId: string | null;
-  message: string | null;
-}
-
-export interface EngineInfoEvent {
-  jobId: string;
-  line: AnalysisLine;
-}
-
-export interface EngineCompleteEvent {
-  jobId: string;
-  bestMove: string | null;
-  lines: AnalysisLine[];
 }
 
 export interface CoachInsight {

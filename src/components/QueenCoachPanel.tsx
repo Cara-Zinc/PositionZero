@@ -96,9 +96,9 @@ function ReviewBody({ review, isBest, onPlayLine }: { review: QueenMoveReview; i
 }
 
 function CandidateRow({
-  candidate, rank, revealed, review, job, error, onPlay, onPlayLine, onExplain,
+  candidate, rank, revealed, ready, review, job, error, onPlay, onPlayLine, onExplain,
 }: {
-  candidate: CoachCandidate; rank: number; revealed: boolean;
+  candidate: CoachCandidate; rank: number; revealed: boolean; ready: boolean;
   review?: QueenMoveReview; job?: { startedAt: number }; error?: string;
   onPlay: () => void; onPlayLine: (ucis: string[]) => void; onExplain: () => void;
 }) {
@@ -116,13 +116,13 @@ function CandidateRow({
       </div>
       {revealed && candidate.lc0Prob !== null && <div className="candidate-prob" aria-hidden="true"><span style={{ width: `${Math.max(2, candidate.lc0Prob * 100)}%` }} /></div>}
       <div className="candidate-actions">
-        <button type="button" onClick={onExplain} disabled={Boolean(job) || Boolean(review)}>
+        {revealed && <button type="button" onClick={onExplain} disabled={!ready || Boolean(job) || Boolean(review)}>
           {job ? `Thinking ${elapsed}s…` : review ? "Explained" : "Why / why not?"}
-        </button>
+        </button>}
         <button type="button" onClick={onPlay}>Play</button>
       </div>
-      {error && <p className="coach-error">{error}</p>}
-      {review && <ReviewBody review={review} isBest={candidate.tags.includes("queen-best")} onPlayLine={(ucis) => onPlayLine([candidate.uci, ...ucis])} />}
+      {revealed && error && <p className="coach-error">{error}</p>}
+      {revealed && review && <ReviewBody review={review} isBest={candidate.tags.includes("queen-best")} onPlayLine={(ucis) => onPlayLine([candidate.uci, ...ucis])} />}
     </div>
   </article>;
 }
@@ -242,6 +242,7 @@ export function QueenCoachPanel({
             candidate={candidate}
             rank={index + 1}
             revealed={revealed}
+            ready={ready}
             review={coach.explanations[candidate.uci]}
             job={coach.explainJobs[candidate.uci]}
             error={coach.explainErrors[candidate.uci]}
