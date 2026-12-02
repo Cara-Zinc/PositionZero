@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { Chess, type Square } from "chess.js";
 import type { AnalysisLine, CoachInsight } from "../types";
 
@@ -39,7 +40,7 @@ export function explainLine(fen: string, line?: AnalysisLine): CoachInsight {
       confidence: 0.99,
       evidenceSquares: [from, to],
       evidencePlies: line.pvUci.slice(0, 6),
-      message: `${move.san} starts a forced mating sequence. Check every reply before considering quieter moves.`,
+      message: t("{move} starts a forced mating sequence. Check every reply before considering quieter moves.", { move: move.san }),
     };
   }
   if (move.promotion) {
@@ -49,7 +50,7 @@ export function explainLine(fen: string, line?: AnalysisLine): CoachInsight {
       confidence: 0.98,
       evidenceSquares: [from, to],
       evidencePlies: line.pvUci.slice(0, 4),
-      message: `${move.san} converts the advanced pawn immediately; delaying gives the defender time to blockade it.`,
+      message: t("{move} converts the advanced pawn immediately; delaying gives the defender time to blockade it.", { move: move.san }),
     };
   }
   if (move.isCapture() && target && VALUE[target.type] >= 3) {
@@ -59,7 +60,7 @@ export function explainLine(fen: string, line?: AnalysisLine): CoachInsight {
       confidence: 0.92,
       evidenceSquares: [from, to],
       evidencePlies: line.pvUci.slice(0, 4),
-      message: `${move.san} wins a ${target.type === "q" ? "queen" : "piece"} that cannot be left en prise.`,
+      message: t("{move} wins a {piece} that cannot be left en prise.", { move: move.san, piece: t(target.type === "q" ? "queen" : "piece") }),
     };
   }
   if (move.san.includes("+")) {
@@ -69,7 +70,7 @@ export function explainLine(fen: string, line?: AnalysisLine): CoachInsight {
       confidence: 0.88,
       evidenceSquares: [from, to],
       evidencePlies: line.pvUci.slice(0, 5),
-      message: `${move.san} gains time with check and limits the opponent's replies. Calculate the forced line first.`,
+      message: t("{move} gains time with check and limits the opponent's replies. Calculate the forced line first.", { move: move.san }),
     };
   }
 
@@ -86,7 +87,7 @@ export function explainLine(fen: string, line?: AnalysisLine): CoachInsight {
         confidence: 0.9,
         evidenceSquares: [to, ...attackedMajorPieces.map((piece) => piece!.square)],
         evidencePlies: line.pvUci.slice(0, 4),
-        message: `${move.san} attacks two valuable targets at once. The defender cannot save both cleanly.`,
+        message: t("{move} attacks two valuable targets at once. The defender cannot save both cleanly.", { move: move.san }),
       };
     }
   }

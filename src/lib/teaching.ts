@@ -7,8 +7,8 @@ import type {
 export type Verdict = "best" | "good" | Exclude<Severity, "info">;
 
 export const VERDICTS: Record<Verdict, { label: string; glyph: string; advice: string }> = {
-  best: { label: "Best move", glyph: "!", advice: "This matches Queen's first choice." },
-  good: { label: "Good move", glyph: "✓", advice: "Keeps the balance; the engine sees no real loss." },
+  best: { label: "Best move", glyph: "★", advice: "This matches Queen's first choice." },
+  good: { label: "Good move", glyph: "○", advice: "Keeps the balance; the engine sees no real loss." },
   inaccuracy: { label: "Inaccuracy", glyph: "?!", advice: "Playable, but a stronger option gives away less." },
   mistake: { label: "Mistake", glyph: "?", advice: "Hands the opponent a clear improvement. Look for their best reply." },
   blunder: { label: "Blunder", glyph: "??", advice: "Loses a lot. Check what the opponent can do right now." },
@@ -41,7 +41,7 @@ export function moverDelta(before: QueenPolicy | null | undefined, after: QueenP
 }
 
 export function turnOf(fen: string): Color {
-  return fen.split(" ")[1] === "b" ? "b" : "w";
+  return fen.trim().split(/\s+/)[1] === "b" ? "b" : "w";
 }
 
 export function sideName(color: Color): string {
@@ -140,9 +140,10 @@ export function paragraphs(text: string | null | undefined): string[] {
   if (!text) return [];
   const blocks = text.split(/\n\s*\n/).map((block) => block.replace(/\s+/g, " ").trim()).filter(Boolean);
   if (blocks.length > 1) return blocks;
-  const sentences = text.replace(/\s+/g, " ").trim().match(/[^.!?]+[.!?]+(\s|$)|[^.!?]+$/g) ?? [];
+  // A move number belongs to its SAN even when the PGN uses a space.
+  const sentences = text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])(?<!\b\d+\.)(?<!\b\d+\.\.\.)\s+/);
   const grouped: string[] = [];
-  for (let index = 0; index < sentences.length; index += 3) grouped.push(sentences.slice(index, index + 3).join("").trim());
+  for (let index = 0; index < sentences.length; index += 3) grouped.push(sentences.slice(index, index + 3).join(" ").trim());
   return grouped.filter(Boolean);
 }
 

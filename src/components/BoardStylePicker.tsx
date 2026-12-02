@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, type CSSProperties } from "react";
+import { usePopover } from "../lib/usePopover";
+import { useI18n, localizeKnown } from "../lib/i18n";
 import { setThemeId, useThemeId } from "../lib/appearance";
 import { boardCssVars, resolvePalette, THEMES, type BoardTheme } from "../lib/themes";
 import { PieceGlyph } from "./ChessBoard";
@@ -21,29 +23,9 @@ function SkinSwatch({ theme, inverted }: { theme: BoardTheme; inverted: boolean 
 
 export function BoardStylePicker({ inverted }: { inverted: boolean }) {
   const activeId = useThemeId();
-  const [open, setOpen] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const { t } = useI18n();
+  const { open, setOpen, panelRef, triggerRef } = usePopover();
   const active = THEMES.find((theme) => theme.id === activeId) ?? THEMES[0]!;
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!panelRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // Hand focus back to the trigger instead of dropping it on <body>.
-      setOpen(false);
-      triggerRef.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -58,20 +40,20 @@ export function BoardStylePicker({ inverted }: { inverted: boolean }) {
         className="skin-trigger"
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={`Board skin: ${active.label}`}
-        title={`Board skin — ${active.label}`}
+        aria-label={`${t("Board skin")}: ${localizeKnown(active.label)}`}
+        title={`${t("Board skin")} — ${localizeKnown(active.label)}`}
         onClick={() => setOpen((value) => !value)}
       >
         <SkinSwatch theme={active} inverted={inverted} />
       </button>
 
       {open && (
-        <div className="skin-panel" role="dialog" aria-label="Board skin">
+        <div className="skin-panel" role="dialog" aria-label={t("Board skin")}>
           <div className="skin-panel-head">
-            <span className="eyebrow">BOARD SKIN</span>
-            <button type="button" className="skin-dismiss" onClick={() => setOpen(false)} aria-label="Close board skin">×</button>
+            <span className="eyebrow">{t("BOARD SKIN")}</span>
+            <button type="button" className="skin-dismiss" onClick={() => setOpen(false)} aria-label={t("Close board skin")}>×</button>
           </div>
-          <div className="skin-options" role="radiogroup" aria-label="Board skins">
+          <div className="skin-options" role="radiogroup" aria-label={t("Board skins")}>
             {THEMES.map((theme) => {
               const checked = theme.id === activeId;
               return (
@@ -85,15 +67,15 @@ export function BoardStylePicker({ inverted }: { inverted: boolean }) {
                 >
                   <SkinSwatch theme={theme} inverted={inverted} />
                   <span className="skin-option-meta">
-                    <strong>{theme.label}</strong>
-                    <small>{theme.caption}</small>
+                    <strong>{localizeKnown(theme.label)}</strong>
+                    <small>{localizeKnown(theme.caption)}</small>
                   </span>
                   <span className="skin-option-mark" aria-hidden="true">{checked ? "●" : "○"}</span>
                 </button>
               );
             })}
           </div>
-          <p className="skin-note">{active.note}</p>
+          <p className="skin-note">{localizeKnown(active.note)}</p>
         </div>
       )}
     </div>

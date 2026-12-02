@@ -118,6 +118,19 @@ describe("useQueenCoach", () => {
     vi.restoreAllMocks();
   });
 
+  it("suspends policy and automatic analysis outside the workspace", async () => {
+    const request = stubQueenFetch();
+    vi.stubGlobal("fetch", request);
+    const { result, rerender, unmount } = renderHook(({ active }) => useQueenCoach(FEN_BEFORE, [], null, active), { initialProps: { active: true } });
+    await waitFor(() => expect(result.current[0].connection).toBe("ready"));
+    act(() => { result.current[1].setAutoAsk(true); result.current[1].setMode("explore"); });
+    rerender({ active: false });
+    request.mockClear();
+    await new Promise(resolve => setTimeout(resolve, 1050));
+    expect(request).not.toHaveBeenCalled();
+    unmount();
+  });
+
   it("does not duplicate lastMoveBestReview when the student played the best move, and resets state on clearCache", async () => {
     vi.stubGlobal("fetch", stubQueenFetch());
     const lastMove: CoachMove = { uci: "f8c5", san: "Bc5", fenBefore: FEN_BEFORE, historyBefore: [] };

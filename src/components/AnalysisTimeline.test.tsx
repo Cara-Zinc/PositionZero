@@ -1,3 +1,4 @@
+import { resetLocale } from "../lib/i18n";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ImportedMove } from "../types";
@@ -33,4 +34,13 @@ describe("AnalysisTimeline", () => {
     render(<AnalysisTimeline moves={[move]} cursor={0} evaluations={{}} onNavigate={vi.fn()} />);
     expect(screen.getByText(/replaces 1 later ply/i)).toBeInTheDocument();
   });
+});
+
+it("only displays the branch warning while browsing earlier moves", () => {
+  resetLocale("zh");
+  const { container, rerender, unmount } = render(<AnalysisTimeline moves={[move]} cursor={1} evaluations={{}} onNavigate={vi.fn()} />);
+  expect(container.querySelector(".analysis-path-note")).toBeNull();
+  rerender(<AnalysisTimeline moves={[move]} cursor={0} evaluations={{}} onNavigate={vi.fn()} />);
+  expect(screen.getByText(/替换后续 1 个半回合/)).toBeVisible();
+  unmount();
 });

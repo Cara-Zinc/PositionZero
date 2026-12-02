@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 
+import { useI18n } from "../lib/i18n";
+import { usePopover } from "../lib/usePopover";
+
 type MusicMode = "practice" | "focus";
 
-const TRACKS: Record<MusicMode, { label: string; shortLabel: string; src: string }> = {
+const TRACKS = {
   practice: {
     label: "Bach · Cello Suite No. 1 Prelude",
     shortLabel: "Practice",
@@ -13,7 +16,7 @@ const TRACKS: Record<MusicMode, { label: string; shortLabel: string; src: string
     shortLabel: "40 Hz",
     src: "/audio/focus-40hz.mp3",
   },
-};
+} as const;
 
 function initialMode(): MusicMode {
   return window.localStorage.getItem("position-zero.music.mode") === "focus" ? "focus" : "practice";
@@ -33,6 +36,8 @@ export function BackgroundMusic() {
   const [muted, setMuted] = useState(() => window.localStorage.getItem("position-zero.music.muted") === "true");
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState(false);
+  const { t } = useI18n();
+  const { open, setOpen, panelRef, triggerRef } = usePopover();
   const track = TRACKS[mode];
 
   useEffect(() => {
@@ -77,7 +82,7 @@ export function BackgroundMusic() {
     setMuted(next === 0);
   }
 
-  return <section className={`music-player ${error ? "has-error" : ""}`} aria-label="Background music">
+  return <div className="music-player" ref={panelRef}>
     <audio
       ref={audioRef}
       src={track.src}
@@ -85,29 +90,37 @@ export function BackgroundMusic() {
       preload="metadata"
       onError={() => { setError(true); setPlaying(false); }}
     />
-    <div className="music-now" title={track.label}>
-      <span>{error ? "AUDIO ERROR" : "BGM · LOOP"}</span>
-      <strong>{track.label}</strong>
+    <button ref={triggerRef} className="music-trigger" aria-expanded={open} aria-haspopup="dialog"
+      aria-label={t("Background music")} onClick={() => setOpen(!open)}>
+      <span aria-hidden="true">♫</span>
+      {playing && <span className="waveform" aria-hidden="true"><i /><i /><i /></span>}
+      {t(track.shortLabel)}
+    </button>
+    {open && <div className="music-panel" role="dialog" aria-label={t("Background music")}>
+    <div className="music-now">
+      <span>{error ? t("AUDIO ERROR") : t("BGM · LOOP")}</span>
+      <strong>{t(track.label)}</strong>
     </div>
-    <div className="music-modes" role="group" aria-label="Music mode">
+    <div className="music-modes" role="group" aria-label={t("Music mode")}>
       {(Object.keys(TRACKS) as MusicMode[]).map((key) => <button
         type="button"
         key={key}
         className={mode === key ? "is-active" : ""}
         aria-pressed={mode === key}
         onClick={() => setMode(key)}
-      >{TRACKS[key].shortLabel}</button>)}
+      >{t(TRACKS[key].shortLabel)}</button>)}
     </div>
-    <button type="button" className="music-play" onClick={() => void togglePlayback()} aria-label={playing ? "Pause background music" : "Play background music"} title={playing ? "Pause" : "Play"}>
+    <button type="button" className="music-play" onClick={() => void togglePlayback()} aria-label={playing ? t("Pause background music") : t("Play background music")} title={playing ? t("Pause") : t("Play")}>
       <span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span>
     </button>
-    <button type="button" className={`music-mute ${muted ? "is-active" : ""}`} onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute background music" : "Mute background music"} aria-pressed={muted}>
-      {muted ? "MUTED" : "SOUND"}
+    <button type="button" className={`music-mute ${muted ? "is-active" : ""}`} onClick={() => setMuted((value) => !value)} aria-label={muted ? t("Unmute background music") : t("Mute background music")} aria-pressed={muted}>
+      {muted ? t("MUTED") : t("SOUND")}
     </button>
     <label className="music-volume">
-      <span className="visually-hidden">Background music volume</span>
-      <input type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => changeVolume(event.target.value)} aria-label="Background music volume" />
+      <span className="visually-hidden">{t("Background music volume")}</span>
+      <input type="range" min="0" max="1" step="0.01" value={volume} onChange={(event) => changeVolume(event.target.value)} aria-label={t("Background music volume")} />
       <output>{Math.round(volume * 100)}</output>
     </label>
-  </section>;
+    </div>}
+  </div>;
 }

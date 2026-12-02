@@ -13,8 +13,8 @@ describe("3D board interaction and fallback", () => {
   it("provides a visible 2D fallback when WebGL is unavailable", () => {
     const fallback = vi.fn();
     render(<ChessBoard3D fen={new Chess().fen()} onFallback={fallback} />);
-    expect(screen.getByText(/无法启动 WebGL/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "返回 2D" }));
+    expect(screen.getByText(/WebGL is unavailable/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Return to 2D" }));
     expect(fallback).toHaveBeenCalledOnce();
   });
   it("uses the same move callback and clears selection after an accepted move", () => {

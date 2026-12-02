@@ -46,6 +46,10 @@ export interface QueenCoachState {
   lastMoveError: string | null;
 }
 
+export function assessmentRevealed({ mode, hintLevel, policy }: Pick<QueenCoachState, "mode" | "hintLevel" | "policy">) {
+  return mode === "explore" || hintLevel >= 3 || Boolean(policy?.is_terminal);
+}
+
 export interface QueenCoachActions {
   ask: () => void;
   cancelAnalysis: () => void;
@@ -67,7 +71,7 @@ function message(error: unknown): string {
 
 const ANALYZE = "analyze";
 
-export function useQueenCoach(fen: string, history: string[], lastMove: CoachMove | null): [QueenCoachState, QueenCoachActions] {
+export function useQueenCoach(fen: string, history: string[], lastMove: CoachMove | null, active = true): [QueenCoachState, QueenCoachActions] {
   const [url, setUrlState] = useState(getQueenUrl);
   const [connection, setConnection] = useState<QueenConnection>("connecting");
   const [modelName, setModelName] = useState<string | null>(null);
@@ -84,12 +88,19 @@ export function useQueenCoach(fen: string, history: string[], lastMove: CoachMov
   const [healthTick, setHealthTick] = useState(0);
   const controllers = useRef(new Map<string, AbortController>());
 
+  useEffect(() => {
+    if (!active) return;
+    const running = controllers.current;
+    return () => { for (const controller of running.values()) controller.abort(); };
+  }, [active]);
+
   const historyKey = history.join(";");
-  const ready = connection === "ready";
+  const ready = active && connection === "ready";
   const analysisKey = analysisCacheKey(fen, history);
 
   // ---- connection ----------------------------------------------------------
   useEffect(() => {
+    if (!active) return;
     let live = true;
     const probe = () => queenHealth(url).then((health) => {
       if (!live) return;
@@ -104,7 +115,7 @@ export function useQueenCoach(fen: string, history: string[], lastMove: CoachMov
     void probe();
     const timer = window.setInterval(probe, 10_000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [url, healthTick]);
+  }, [active, url, healthTick]);
 
   // ---- per-position reset ---------------------------------------------------
   useEffect(() => { setHintLevel(0); }, [fen]);
@@ -152,6 +163,7 @@ export function useQueenCoach(fen: string, history: string[], lastMove: CoachMov
 
   // ---- restore cached Queen work for this position & candidates -------------
   useEffect(() => {
+    if (!active) return;
     let live = true;
     void cachedQueenAnalysis(fen, history).then((cached) => {
       if (live && cached) setAnalyses((items) => (items[analysisKey] ? items : { ...items, [analysisKey]: cached }));
@@ -175,7 +187,7 @@ export function useQueenCoach(fen: string, history: string[], lastMove: CoachMov
     }
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analysisKey, fen, historyKey, candidateUcisKey, fenBefore, lastMove?.uci, lastMoveBest?.uci, historyBeforeKey]);
+  }, [active, analysisKey, fen, historyKey, candidateUcisKey, fenBefore, lastMove?.uci, lastMoveBest?.uci, historyBeforeKey]);
 
   const startJob = useCallback((keys: string[]): AbortController => {
     const controller = new AbortController();
