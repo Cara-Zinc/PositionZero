@@ -1,3 +1,4 @@
+import { resetLocale } from "../lib/i18n";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { BoardStylePicker } from "./BoardStylePicker";
@@ -63,4 +64,14 @@ describe("BoardStylePicker", () => {
     expect(swatch?.style.getPropertyValue("--board-dark")).toBe("#7e1116");
     expect(swatch?.style.getPropertyValue("--piece-dark-edge")).toBe("#e3b45e");
   });
+});
+
+it("localizes all four skin options", () => {
+  resetLocale("zh");
+  const { unmount } = render(<BoardStylePicker inverted />);
+  fireEvent.click(screen.getByRole("button", { name: /棋盘皮肤/ }));
+  for (const label of ["纸墨斜纹", "拍卖厅绛红", "宫廷青瓷", "黑漆"]) {
+    expect(screen.getByRole("radio", { name: new RegExp(label) })).toBeVisible();
+  }
+  unmount();
 });

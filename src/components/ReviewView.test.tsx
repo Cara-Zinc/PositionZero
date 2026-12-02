@@ -1,3 +1,4 @@
+import { resetLocale } from "../lib/i18n";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Study, TrainingCard } from "../types";
@@ -60,4 +61,16 @@ describe("ReviewView", () => {
     expect(screen.getByText("Line revealed.")).toBeInTheDocument();
     expect(screen.getByText(/3… Bc5\s+4\. d3\s+4… Nf6/)).toBeInTheDocument();
   });
+});
+
+it.each(["archive", "study"] as const)("keeps the origin in the %s back button and completion action", returnTo => {
+  resetLocale("zh");
+  const props = { studies: [STUDY], returnTo, onExit: vi.fn(), onGrade: vi.fn() };
+  const { rerender, unmount } = render(<ReviewView cards={[CARD]} {...props} />);
+  const origin = returnTo === "archive" ? "档案馆" : "详情实验室";
+  expect(screen.getByRole("button", { name: "← " + origin })).toBeVisible();
+  rerender(<ReviewView cards={[]} {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "返回" + origin }));
+  expect(props.onExit).toHaveBeenCalledOnce();
+  unmount();
 });

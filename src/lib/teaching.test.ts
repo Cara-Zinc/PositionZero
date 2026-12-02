@@ -97,6 +97,8 @@ describe("teaching helpers", () => {
     expect(chips.map((c) => c.label)).toEqual(["3… Bc5", "4. d3", "4… Nf6"]);
 
     expect(uciLineToSan(italianBlackFen, ["f8c5", "d2d3", "g8f6"])).toEqual(["Bc5", "d3", "Nf6"]);
+    const line = "14. e4 e5 15. Nf3 Nc6 16. Bb5 scores +0.35.";
+    expect(paragraphs(line)).toEqual([line]);
     expect(paragraphs("First. Second! Third? Fourth. Fifth.")).toEqual([
       "First. Second! Third?",
       "Fourth. Fifth.",

@@ -1,11 +1,17 @@
+import { DEFAULT_TITLE_TAG } from "./lib/studyLabels";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Color, type Square } from "chess.js";
 import { AnalysisTimeline } from "./components/AnalysisTimeline";
+import { ArchiveView } from "./components/ArchiveView";
+import { StudyQuickSwitcher } from "./components/StudyQuickSwitcher";
+import { setLocale, t, useI18n, localizeKnown } from "./lib/i18n";
 import { BackgroundMusic } from "./components/BackgroundMusic";
 import { BoardStylePicker } from "./components/BoardStylePicker";
 import { ChessBoard } from "./components/ChessBoard";
 import { ImportDialog } from "./components/ImportDialog";
 import { LogoMark } from "./components/LogoMark";
+import { EvalBar } from "./components/EvalBar";
+import { readEvalBarVisible, saveEvalBarVisible } from "./lib/evalBar";
 import { QueenCoachPanel } from "./components/QueenCoachPanel";
 import { ReviewView } from "./components/ReviewView";
 import { applyBoardVariables, useThemeId } from "./lib/appearance";
@@ -13,12 +19,12 @@ import { explainLine } from "./lib/coach";
 import { clampAnalysisCursor, cursorForStudy, fenAtCursor, movesThroughCursor } from "./lib/analysisHistory";
 import { isAbortError, queenPolicy } from "./lib/queen";
 import {
-  historyAt, lineFromUci, mergeCandidates, principalLine, recommendedMove, severityFromLoss,
+  historyAt, lineFromUci, mergeCandidates, principalLine, recommendedMove, severityFromLoss, turnOf,
 } from "./lib/teaching";
-import { useQueenCoach, type CoachMove } from "./lib/useQueenCoach";
-import { epdKey, findOpening, loadOpeningBook, type OpeningRecord } from "./lib/openings";
+import { assessmentRevealed, useQueenCoach, type CoachMove } from "./lib/useQueenCoach";
+import { epdKey, resolveStudyOpening, loadOpeningBook, type OpeningRecord } from "./lib/openings";
 import {
-  addPlayerAlias, clearAnalysisCache, dueCards, gradeCard, listCards, listPlayerAliases,
+  addPlayerAlias, clearAnalysisCache, deleteStudy, dueCards, gradeCard, listCards, listPlayerAliases,
   listStudies, nextCardNumber, saveCard, saveStudy,
 } from "./lib/storage";
 import { resolvePalette, resolveTheme } from "./lib/themes";
@@ -30,22 +36,24 @@ const START_FEN = new Chess().fen();
 const ChessBoard3D = lazy(() => import("./components/ChessBoard3D").then(module => ({ default: module.ChessBoard3D })));
 
 function now(): string { return new Date().toISOString(); }
-function pz(number: number): string { return `PZ—${number.toString().padStart(4, "0")}`; }
-
 
 function makeTransientStudy(): Study {
   const timestamp = now();
   return {
-    id: "transient", cardNumber: 0, title: "Unfiled position", sourceType: "manual",
+    id: "transient", cardNumber: 0, title: t("Unfiled position"), sourceType: "manual",
     sourceGameId: null, accountId: null, rootFen: START_FEN, currentFen: START_FEN,
     originalPgn: null, moveTree: [], notes: "", tags: [], createdAt: timestamp, updatedAt: timestamp,
   };
 }
 
 export default function App() {
+  const { locale } = useI18n();
+  const [view, setView] = useState<"archive" | "study">("archive");
+  const [busyIds, setBusyIds] = useState<string[]>([]);
   const [studies, setStudies] = useState<Study[]>([]);
   const [current, setCurrent] = useState<Study>(makeTransientStudy);
   const [orientation, setOrientation] = useState<Color>("w");
+  const [evalBarVisible, setEvalBarVisible] = useState(readEvalBarVisible);
   const [boardMode, setBoardMode] = useState<"2d" | "3d">("2d");
   const [inverted, setInverted] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -56,21 +64,26 @@ export default function App() {
   const [scanProgress, setScanProgress] = useState<number | null>(null);
   const [cards, setCards] = useState<TrainingCard[]>([]);
   const [reviewCards, setReviewCards] = useState<TrainingCard[] | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [opening, setOpening] = useState<OpeningRecord | null>(null);
+  const [book, setBook] = useState<Record<string, OpeningRecord>>({});
+  const openings = useMemo(() => new Map(studies.map(study => [study.id, resolveStudyOpening(study, book)])), [studies, book]);
+  const opening = useMemo(() => resolveStudyOpening(current, book, selectedPly) ?? openings.get(current.id), [current, book, selectedPly, openings]);
   const themeId = useThemeId();
-  const appRef = useRef<HTMLDivElement>(null);
-  const saveTimer = useRef<number | null>(null);
+  const pendingSaveRef = useRef<{ study: Study; timer: number } | null>(null);
+  const writes = useRef(Promise.resolve());
   const currentIdRef = useRef(current.id);
   const scanControllerRef = useRef<AbortController | null>(null);
+
+  const studying = view === "study" && !reviewCards;
 
   useEffect(() => {
     currentIdRef.current = current.id;
     scanControllerRef.current?.abort();
     scanControllerRef.current = null;
     setScanProgress(null);
-    setEvaluations({});
-  }, [current.id]);
+    return () => scanControllerRef.current?.abort();
+  }, [current.id, studying]);
+
+  useEffect(() => { setEvaluations({}); }, [current.id]);
 
   const currentGame = useMemo<ImportedGame | null>(() => current.originalPgn ? {
     id: current.sourceGameId || current.id,
@@ -93,8 +106,8 @@ export default function App() {
       historyBefore: historyAt(current.rootFen, current.moveTree, cursor - 1),
     };
   }, [current.rootFen, current.moveTree, current.currentFen, cursor]);
-  const [coach, coachActions] = useQueenCoach(current.currentFen, history, lastMove);
-  const revealed = coach.mode === "explore" || coach.hintLevel >= 3;
+  const [coach, coachActions] = useQueenCoach(current.currentFen, history, lastMove, studying);
+  const revealed = assessmentRevealed(coach);
   const recommended = recommendedMove(coach.policy, coach.analysis);
   const plan = principalLine(coach.analysis);
   const planKey = plan.join(" ");
@@ -102,7 +115,7 @@ export default function App() {
     if (!revealed || !recommended) return null;
     return explainLine(current.currentFen, lineFromUci(planKey ? planKey.split(" ") : [recommended.uci]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revealed, current.currentFen, recommended?.uci, planKey]);
+  }, [revealed, current.currentFen, recommended?.uci, planKey, locale]);
   // Solve mode keeps the board clean until the student asks: hint 1 marks the
   // piece, hint 2 draws the candidate set, the answer adds Queen's line.
   const arrows = useMemo(() => {
@@ -120,41 +133,93 @@ export default function App() {
     .sort((a, b) => b.loss - a.loss)
     .slice(0, 3), [evaluations]);
 
-  // Day palette on the document: every board in the app, including the review
-  // and screenshot dialogs, inherits the chosen skin from these variables.
   useEffect(() => {
-    applyBoardVariables(resolvePalette(resolveTheme(themeId), false), document.documentElement);
-  }, [themeId]);
-
-  // The shell re-declares the same skin for a dark room, so night mode dims the
-  // board without changing which skin is selected.
-  useEffect(() => {
-    if (appRef.current) applyBoardVariables(resolvePalette(resolveTheme(themeId), inverted), appRef.current);
+    applyBoardVariables(resolvePalette(resolveTheme(themeId), inverted), document.documentElement);
   }, [themeId, inverted]);
 
   useEffect(() => {
+    let live = true;
     Promise.all([listStudies(), listCards()]).then(([loadedStudies, loadedCards]) => {
+      if (!live) return;
       setStudies(loadedStudies);
       setCards(loadedCards);
-      if (loadedStudies[0]) {
-        setCurrent(loadedStudies[0]);
-        setSelectedPly(cursorForStudy(loadedStudies[0]));
-      }
     });
+    return () => { live = false; };
   }, []);
 
   useEffect(() => {
     let live = true;
-    findOpening(current.currentFen).then((record) => { if (live) setOpening(record); }).catch(() => setOpening(null));
+    loadOpeningBook().then(result => { if (live) setBook(result); }).catch(() => {});
     return () => { live = false; };
-  }, [current.currentFen]);
+  }, [view]);
+
+  // SQLite writes may still be in flight when a timer is cancelled.
+  const enqueue = useCallback((write: () => Promise<void>) => {
+    const result = writes.current.then(write);
+    writes.current = result.catch(() => {});
+    return result;
+  }, []);
+
+  const flushPendingSave = useCallback(() => {
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingSaveRef.current = null;
+    void enqueue(() => saveStudy(pending.study)).catch(() => window.alert(t("Could not update the archive. Try again.")));
+  }, [enqueue]);
+
+  useEffect(() => flushPendingSave, [flushPendingSave]);
+
+  function cancelPendingSave(id: string) {
+    const pending = pendingSaveRef.current;
+    if (pending?.study.id !== id) return;
+    window.clearTimeout(pending.timer);
+    pendingSaveRef.current = null;
+  }
+
+  function openStudy(study: Study) {
+    flushPendingSave();
+    setCurrent(study);
+    setSelectedPly(cursorForStudy(study));
+    setView("study");
+  }
 
   function persist(next: Study): void {
     setCurrent(next);
     if (next.id === "transient") return;
-    setStudies((items) => [next, ...items.filter((item) => item.id !== next.id)]);
-    if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => void saveStudy(next), 180);
+    if (pendingSaveRef.current?.study.id !== next.id) flushPendingSave();
+    cancelPendingSave(next.id);
+    setStudies(items => [next, ...items.filter(item => item.id !== next.id)]);
+    pendingSaveRef.current = { study: next, timer: window.setTimeout(flushPendingSave, 180) };
+  }
+
+  async function manageArchive(id: string, change: () => Promise<void>) {
+    cancelPendingSave(id);
+    setBusyIds(ids => [...ids, id]);
+    try {
+      await enqueue(change);
+    } finally {
+      setBusyIds(ids => ids.filter(value => value !== id));
+    }
+  }
+
+  async function renameStudy(id: string, title: string) {
+    const study = studies.find(item => item.id === id);
+    if (!study || !title.trim()) return;
+    const updated = { ...study, title: title.trim(), tags: study.tags.filter(tag => tag !== DEFAULT_TITLE_TAG), updatedAt: now() };
+    await manageArchive(id, () => saveStudy(updated));
+    setStudies(items => [updated, ...items.filter(item => item.id !== id)]);
+    setCurrent(item => item.id === id ? updated : item);
+  }
+
+  async function removeStudy(id: string) {
+    await manageArchive(id, () => deleteStudy(id));
+    setStudies(items => items.filter(item => item.id !== id));
+    setCards(items => items.filter(item => item.studyId !== id));
+    if (currentIdRef.current === id) {
+      setCurrent(makeTransientStudy());
+      setSelectedPly(0);
+    }
   }
 
   /** Plays `ucis` from the current cursor, replacing any later plies. */
@@ -224,9 +289,9 @@ export default function App() {
     if (player !== "both") {
       await addPlayerAlias(player === "w" ? game.headers.White || "" : game.headers.Black || "");
     }
-    await saveStudy(study);
+    await enqueue(() => saveStudy(study));
     setStudies((items) => [study, ...items]);
-    setCurrent(study);
+    openStudy(study);
     setSelectedPly(0);
     setPendingGames([]);
     setSetupGame(null);
@@ -237,13 +302,13 @@ export default function App() {
     const cardNumber = await nextCardNumber();
     const timestamp = now();
     const study: Study = {
-      id: crypto.randomUUID(), cardNumber, title: sourceType === "vision" ? "Recognized position" : "Imported position",
+      id: crypto.randomUUID(), cardNumber, title: t(sourceType === "vision" ? "Recognized position" : "Imported position"),
       sourceType, sourceGameId: null, accountId: null, rootFen: fen, currentFen: fen,
-      originalPgn: null, moveTree: [], notes: "", tags: [], createdAt: timestamp, updatedAt: timestamp,
+      originalPgn: null, moveTree: [], notes: "", tags: [DEFAULT_TITLE_TAG], createdAt: timestamp, updatedAt: timestamp,
     };
-    await saveStudy(study);
+    await enqueue(() => saveStudy(study));
     setStudies((items) => [study, ...items]);
-    setCurrent(study);
+    openStudy(study);
     setSelectedPly(0);
     setImportOpen(false);
   }
@@ -327,7 +392,7 @@ export default function App() {
     if (scanControllerRef.current === controller) scanControllerRef.current = null;
     setEvaluations(next);
     setScanProgress(null);
-    if (failure && !Object.keys(next).length) window.alert(`Scan failed: ${failure instanceof Error ? failure.message : String(failure)}`);
+    if (failure && !Object.keys(next).length) window.alert(t("Scan failed. Check the Queen connection and try again."));
   }
 
   async function makeCard(): Promise<void> {
@@ -344,17 +409,22 @@ export default function App() {
       motifTags: [insight?.motif ?? (coach.analysis ? "QUEEN PLAN" : "LC0 POLICY")],
       dueAt: timestamp, intervalDays: 0, lapses: 0, createdAt: timestamp, updatedAt: timestamp,
     };
-    await saveCard(card);
-    setCards((items) => [card, ...items]);
+    await enqueue(async () => {
+      await saveCard(card);
+      setCards(items => [card, ...items]);
+    });
   }
 
   async function beginReview(): Promise<void> {
+    await writes.current;
     setReviewCards(await dueCards());
   }
 
   async function applyGrade(card: TrainingCard, grade: ReviewGrade): Promise<void> {
-    const updated = await gradeCard(card, grade);
-    setCards((items) => items.map((item) => item.id === card.id ? updated : item));
+    await enqueue(async () => {
+      const updated = await gradeCard(card, grade);
+      setCards(items => items.map(item => item.id === card.id ? updated : item));
+    });
   }
 
   function exportPgn(): void {
@@ -368,70 +438,67 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
-  if (reviewCards) return <ReviewView cards={reviewCards} studies={studies} inverted={inverted} onGrade={applyGrade} onExit={() => setReviewCards(null)} />;
+  if (reviewCards) return <ReviewView returnTo={view} cards={reviewCards} studies={studies} inverted={inverted} onGrade={applyGrade} onExit={() => setReviewCards(null)} />;
 
-  return <div className={inverted ? "app is-inverted" : "app"} ref={appRef}>
+  return <div className={inverted ? "app is-inverted" : "app"}>
     <header className="app-header">
-      <button type="button" className="mobile-index" onClick={() => setSidebarOpen((open) => !open)}>INDEX</button>
-      <div className="brand"><LogoMark size={30} /><span>POSITION</span><strong>ZERO</strong></div>
-      <nav aria-label="Application actions">
+      {view === "archive" ? <div className="brand"><LogoMark size={30} /><span>POSITION</span><strong>ZERO</strong></div>
+        : <div className="workspace-nav">
+          <button onClick={() => { flushPendingSave(); setView("archive"); }}>{t("← Archive")}</button>
+          <StudyQuickSwitcher current={current} studies={studies.filter(study => !busyIds.includes(study.id))} onSelect={openStudy} />
+        </div>}
+      <nav aria-label={t("Application actions")}>
         <BackgroundMusic />
-        <button type="button" onClick={() => setImportOpen(true)}>Import</button>
-        <button type="button" onClick={beginReview}>Review <span className="count">{cards.filter((card) => new Date(card.dueAt) <= new Date()).length}</span></button>
-        <button type="button" onClick={() => setOrientation((value) => value === "w" ? "b" : "w")}>Flip</button>
+        {view === "study" && <button onClick={() => setImportOpen(true)}>{t("Import")}</button>}
+        <button onClick={beginReview}>{t("Review")} <span className="count">{cards.filter(card => Date.parse(card.dueAt) <= Date.now()).length}</span></button>
         <BoardStylePicker inverted={inverted} />
-        <button type="button" onClick={() => setInverted((value) => !value)} aria-label="Toggle night mode" title="Toggle night mode">◐</button>
+        <button onClick={() => setInverted(!inverted)} aria-label={t("Toggle night mode")} title={t("Toggle night mode")}>◐</button>
+        <button onClick={() => setLocale(locale === "en" ? "zh" : "en")} lang={locale === "zh" ? "en" : "zh-CN"}>{locale === "zh" ? "English" : "中文"}</button>
       </nav>
     </header>
 
-    <div className="workspace">
-      <aside className={`study-index ${sidebarOpen ? "is-open" : ""}`}>
-        <div className="index-heading"><span className="eyebrow">POSITION FILE</span><strong>{studies.length.toString().padStart(2, "0")}</strong></div>
-        <div className="study-list">
-          {studies.length === 0 && <div className="empty-index">No filed positions.<br />Import material to begin.</div>}
-          {studies.map((study) => <button type="button" key={study.id} className={study.id === current.id ? "study-card is-active" : "study-card"} onClick={() => { setCurrent(study); setSelectedPly(cursorForStudy(study)); setSidebarOpen(false); }}>
-            <span className="card-number">{pz(study.cardNumber)}</span>
-            <strong>{study.title}</strong>
-            <small>{study.sourceType} · {study.tags[0] || "unclassified"}</small>
-          </button>)}
-        </div>
-        <div className="index-footer"><button type="button" className="new-position" onClick={() => setImportOpen(true)}>＋ New material</button><button type="button" onClick={() => { coachActions.clearCache(); void clearAnalysisCache(); }}>Clear cache</button></div>
-      </aside>
-
-      <main className={`laboratory${boardMode === "3d" ? " has-3d-board" : ""}`}>
+    {view === "archive" ? <ArchiveView busyIds={busyIds} studies={studies} openings={openings} cards={cards} onOpen={openStudy}
+      onFree={() => openStudy(makeTransientStudy())} onImport={() => setImportOpen(true)}
+      onClear={() => { coachActions.clearCache(); void clearAnalysisCache(); }} onRename={renameStudy} onRemove={removeStudy} />
+    : <main className={`laboratory${boardMode === "3d" ? " has-3d-board" : ""}`}>
         <section className={`board-column${boardMode === "3d" ? " is-3d" : ""}`}>
-          <div className="position-heading">
-            <div><span className="card-stamp">{current.id === "transient" ? "PZ—ZERO" : pz(current.cardNumber)}</span><h1>{current.title}</h1>{opening && <small className="opening-name">{opening.eco} / {opening.name}</small>}</div>
-            <div className="position-actions">
-              {currentGame && <button type="button" onClick={scanGame} disabled={scanProgress !== null || coach.connection !== "ready"} title="Flag mistakes with Queen's LC0 value head">{scanProgress === null ? "Scan game" : `${Math.round(scanProgress * 100)}%`}</button>}
-              {current.originalPgn && <button type="button" onClick={exportPgn}>Export PGN</button>}
+          <div className="context-bar">
+            <span className="opening-name" title={opening?.name}>{opening ? [opening.eco, opening.name].filter(Boolean).join(" / ") : t("Unclassified opening")}</span>
+            {currentGame && <button onClick={scanGame} disabled={scanProgress !== null || coach.connection !== "ready"}>{scanProgress === null ? t("Scan game") : `${Math.round(scanProgress * 100)}%`}</button>}
+            {current.originalPgn && <button onClick={exportPgn}>{t("Export PGN")}</button>}
+            <button type="button" aria-pressed={evalBarVisible} onClick={() => {
+              setEvalBarVisible(!evalBarVisible);
+              saveEvalBarVisible(!evalBarVisible);
+            }}>{t("Eval bar")}</button>
+            <button onClick={() => setOrientation(value => value === "w" ? "b" : "w")}>{t("Flip")}</button>
+            <div className="board-view-controls" role="group" aria-label={t("Board view")}>
+              <button aria-pressed={boardMode === "2d"} onClick={() => setBoardMode("2d")}>2D</button>
+              <button aria-pressed={boardMode === "3d"} onClick={() => setBoardMode("3d")}>3D</button>
             </div>
           </div>
-          <div className="board-view-controls" role="group" aria-label="棋盘显示方式">
-            <button type="button" aria-pressed={boardMode === "2d"} onClick={() => setBoardMode("2d")}>2D 棋盘</button>
-            <button type="button" aria-pressed={boardMode === "3d"} onClick={() => setBoardMode("3d")}>3D 黑白</button>
-            {boardMode === "3d" && <span>经典套装 · 本地模型</span>}
+          <div className="board-stage">
+            {evalBarVisible && <EvalBar fen={current.currentFen} orientation={orientation} analysis={coach.analysis} policy={coach.policy} revealed={revealed} />}
+            {boardMode === "3d" ? <Suspense fallback={<div className="board-3d-loading" role="status">{t("Preparing 3D board…")}</div>}>
+              <ChessBoard3D fen={current.currentFen} orientation={orientation} onMove={movePiece} arrows={arrows} evidenceSquares={evidenceSquares} onFallback={() => setBoardMode("2d")} />
+            </Suspense> : <ChessBoard key={current.id} lastMove={lastMove && { from: lastMove.uci.slice(0, 2), to: lastMove.uci.slice(2, 4) }} fen={current.currentFen} orientation={orientation} onMove={movePiece} arrows={arrows} evidenceSquares={evidenceSquares} />}
           </div>
-          {boardMode === "3d" ? <Suspense fallback={<div className="board-3d-loading" role="status">正在准备 3D 棋盘…</div>}>
-            <ChessBoard3D fen={current.currentFen} orientation={orientation} onMove={movePiece} arrows={arrows} evidenceSquares={evidenceSquares} onFallback={() => setBoardMode("2d")} />
-          </Suspense> : <ChessBoard fen={current.currentFen} orientation={orientation} onMove={movePiece} arrows={arrows} evidenceSquares={evidenceSquares} />}
           <div className="board-turn" role="status">
-            <strong>{new Chess(current.currentFen).turn() === "w" ? "WHITE TO MOVE" : "BLACK TO MOVE"}</strong>
-            <span>{boardMode === "3d" ? "Click to move · Drag to orbit · Scroll to zoom" : "Click a piece, then a marked square — or drag it."}</span>
+            <strong>{t(turnOf(current.currentFen) === "w" ? "WHITE TO MOVE" : "BLACK TO MOVE")}</strong>
+            {boardMode === "2d" && <span>{t("Click a piece, then a marked square — or drag it.")}</span>}
           </div>
           <AnalysisTimeline moves={current.moveTree} cursor={selectedPly} evaluations={evaluations} onNavigate={choosePly} />
-          <div className="fen-strip"><span>FEN</span><code>{current.currentFen}</code><button type="button" onClick={() => navigator.clipboard.writeText(current.currentFen)}>Copy</button></div>
+          <div className="fen-strip"><span>{t("FEN")}</span><code>{current.currentFen}</code><button type="button" onClick={() => navigator.clipboard.writeText(current.currentFen)}>{t("Copy")}</button></div>
           {suggestions.length > 0 && <div className="card-suggestions">
-            <span className="eyebrow">CARD CANDIDATES</span>
+            <span className="eyebrow">{t("CARD CANDIDATES")}</span>
             {suggestions.map((candidate) => <button type="button" key={candidate.ply} onClick={() => {
               // Open the position right after the move so the coach reviews it.
               const moveIndex = current.moveTree.findIndex((move) => move.ply === candidate.ply);
               choosePly(moveIndex >= 0 ? moveIndex + 1 : candidate.ply);
             }}>
-              <strong>PLY {candidate.ply}</strong><span>{candidate.severity} · −{Math.round(candidate.loss * 100)}% expectation{candidate.bestMoveSan ? ` · better ${candidate.bestMoveSan}` : ""}</span><i>Review →</i>
+              <strong>{t("PLY")} {candidate.ply}</strong><span>{localizeKnown(candidate.severity)} · −{Math.round(candidate.loss * 100)}% {t("expectation")}{candidate.bestMoveSan ? ` · ${t("Better move")} ${candidate.bestMoveSan}` : ""}</span><i>{t("Review →")}</i>
             </button>)}
           </div>}
-          <label className="study-notes"><span className="eyebrow">YOUR NOTE</span><textarea value={current.notes} onChange={(event) => persist({ ...current, notes: event.target.value, updatedAt: now() })} placeholder="What pattern should you recognize next time?" /></label>
+          <label className="study-notes"><span className="eyebrow">{t("YOUR NOTE")}</span><textarea value={current.notes} onChange={(event) => persist({ ...current, notes: event.target.value, updatedAt: now() })} placeholder={t("What pattern should you recognize next time?")} /></label>
         </section>
 
         <QueenCoachPanel
@@ -445,16 +512,15 @@ export default function App() {
           onMakeCard={makeCard}
           canMakeCard={Boolean(recommended && current.id !== "transient")}
         />
-      </main>
-    </div>
+      </main>}
 
     {importOpen && <ImportDialog onClose={() => setImportOpen(false)} onGames={(games) => games.length === 1 ? void prepareGame(games[0]) : setPendingGames(games)} onPosition={createStudyFromPosition} />}
-    {pendingGames.length > 1 && <div className="modal-backdrop"><section className="game-picker" role="dialog" aria-modal="true"><span className="eyebrow">MULTI-GAME PGN</span><h2>Choose a game</h2>{pendingGames.map((game) => <button type="button" key={game.id} onClick={() => prepareGame(game)}><strong>{game.title}</strong><span>{game.headers.Date || "Unknown date"} · {game.headers.Result || "*"}</span></button>)}</section></div>}
+    {pendingGames.length > 1 && <div className="modal-backdrop"><section className="game-picker" role="dialog" aria-modal="true"><span className="eyebrow">{t("MULTI-GAME PGN")}</span><h2>{t("Choose a game")}</h2>{pendingGames.map((game) => <button type="button" key={game.id} onClick={() => prepareGame(game)}><strong>{game.title}</strong><span>{game.headers.Date || t("Unknown date")} · {game.headers.Result || "*"}</span></button>)}</section></div>}
     {setupGame && <div className="modal-backdrop"><section className="side-picker" role="dialog" aria-modal="true">
-      <span className="eyebrow">PLAYER IDENTITY</span><h2>Which moves are yours?</h2><p>This name will be remembered for later PGN imports.</p>
-      <button type="button" onClick={() => createStudyFromGame(setupGame, "w")}><span>White</span><strong>{setupGame.headers.White || "White"}</strong></button>
-      <button type="button" onClick={() => createStudyFromGame(setupGame, "b")}><span>Black</span><strong>{setupGame.headers.Black || "Black"}</strong></button>
-      <button type="button" onClick={() => createStudyFromGame(setupGame, "both")}><span>Both sides</span><strong>Analyze every move</strong></button>
+      <span className="eyebrow">{t("PLAYER IDENTITY")}</span><h2>{t("Which moves are yours?")}</h2><p>{t("This name will be remembered for later PGN imports.")}</p>
+      <button type="button" onClick={() => createStudyFromGame(setupGame, "w")}><span>{t("White")}</span><strong>{setupGame.headers.White || t("White")}</strong></button>
+      <button type="button" onClick={() => createStudyFromGame(setupGame, "b")}><span>{t("Black")}</span><strong>{setupGame.headers.Black || t("Black")}</strong></button>
+      <button type="button" onClick={() => createStudyFromGame(setupGame, "both")}><span>{t("Both sides")}</span><strong>{t("Analyze every move")}</strong></button>
     </section></div>}
   </div>;
 }

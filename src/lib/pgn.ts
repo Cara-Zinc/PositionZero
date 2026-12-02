@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { Chess } from "chess.js";
 import { PgnList } from "cm-pgn/src/PgnList.js";
 import type { GameSourceProvider, ImportedGame, ImportedMove } from "../types";
@@ -28,7 +29,7 @@ export function parsePgnText(source: string): ImportedGame[] {
       previousFen = move.fen;
       return imported;
     });
-    const players = [headers.White || "White", headers.Black || "Black"].join(" — ");
+    const players = [headers.White || t("White"), headers.Black || t("Black")].join(" — ");
     return {
       id: stableId(`pgn-${gameIndex + 1}`),
       title: players,

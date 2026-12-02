@@ -1,6 +1,7 @@
 import { useId, useState, type DragEvent, type KeyboardEvent } from "react";
 import { Chess, type Color, type PieceSymbol, type Square } from "chess.js";
 import { useMemo } from "react";
+import { useI18n, localizeKnown } from "../lib/i18n";
 import { useThemeId } from "../lib/appearance";
 import { PIECE_GEOMETRY, PIECE_VIEW_BOX } from "../lib/pieceGeometry";
 import { resolveTheme, type ThemeId } from "../lib/themes";
@@ -53,6 +54,7 @@ export interface ChessBoardProps {
   orientation?: Color;
   disabled?: boolean;
   arrows?: Arrow[];
+  lastMove?: Arrow | null;
   evidenceSquares?: string[];
   confidence?: number[];
   onMove?: (from: Square, to: Square) => boolean | void;
@@ -92,11 +94,14 @@ export function ChessBoard({
   orientation = "w",
   disabled = false,
   arrows = [],
+  lastMove,
   evidenceSquares = [],
   confidence,
   onMove,
 }: ChessBoardProps) {
+  const { t } = useI18n();
   const chess = useMemo(() => new Chess(fen), [fen]);
+  const inCheck = chess.inCheck();
   const squares = useMemo(() => orderedSquares(orientation), [orientation]);
   const labels = useMemo(() => edgeLabels(orientation), [orientation]);
   const arrowMarkerId = useId().replace(/:/g, "");
@@ -155,9 +160,10 @@ export function ChessBoard({
         <div className="board-ranks" aria-hidden="true">
           {labels.ranks.map((rank) => <span key={rank}>{rank}</span>)}
         </div>
-        <div className="chess-board" role="grid" aria-label="Chess position">
+        <div className="chess-board" role="grid" aria-label={t("Chess position")}>
         {squares.map((square, index) => {
           const piece = chess.get(square);
+          const checkedKing = inCheck && piece?.type === "k" && piece.color === chess.turn();
           const dark = ((square.charCodeAt(0) - 97) + Number(square[1])) % 2 === 1;
           const unreliable = confidence && (confidence[index] ?? 1) < 0.82;
           return (
@@ -165,20 +171,24 @@ export function ChessBoard({
               type="button"
               role="gridcell"
               key={square}
+              data-in-check={checkedKing || undefined}
               data-board-index={index}
               className={[
                 "board-square", dark ? "is-dark" : "is-light",
                 selected === square ? "is-selected" : "",
                 targets.includes(square) ? "is-target" : "",
                 evidenceSquares.includes(square) ? "is-evidence" : "",
+                checkedKing ? "is-check" : "",
                 unreliable ? "is-unreliable" : "",
               ].filter(Boolean).join(" ")}
-              aria-label={`${square}${piece ? `, ${piece.color === "w" ? "white" : "black"} ${PIECE_NAMES[piece.type]}` : ""}`}
+              aria-label={`${square}${piece ? `, ${t(piece.color === "w" ? "white" : "black")} ${localizeKnown(PIECE_NAMES[piece.type])}` : ""}`}
               onClick={() => clickSquare(square)}
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => drop(event, square)}
               onKeyDown={(event) => keyDown(event, square, index)}
             >
+              {(square === lastMove?.from || square === lastMove?.to) && <span className="square-last-move" aria-hidden="true" />}
+              {checkedKing && <span className="square-check" aria-hidden="true">!</span>}
               {piece && (
                 <span
                   className={`chess-piece piece-${piece.color}`}
@@ -200,14 +210,16 @@ export function ChessBoard({
         {arrows.length > 0 && (
           <svg className="board-arrows" viewBox="0 0 100 100" aria-hidden="true">
             <defs>
-              <marker id={arrowMarkerId} markerWidth="3.5" markerHeight="3.5" refX="3" refY="1.75" orient="auto" markerUnits="userSpaceOnUse">
-                <path d="M0 0 3.5 1.75 0 3.5 .8 1.75Z" fill="currentColor" />
-              </marker>
+              {(["outline", "core"] as const).map(layer => <marker key={layer} id={`${arrowMarkerId}-${layer}`}
+                markerWidth="4" markerHeight="4" refX="3" refY="2" orient="auto" markerUnits="userSpaceOnUse" overflow="visible">
+                <path d="M0 0 4 2 0 4 .8 2Z" fill={layer === "core" ? "var(--board-frame-ink)" : "var(--board-frame-surface)"}
+                  stroke={layer === "outline" ? "var(--board-frame-surface)" : "none"} strokeWidth=".9" strokeLinejoin="round" />
+              </marker>)}
             </defs>
-            {arrows.map((arrow, index) => {
-              const points = arrowLine(arrow.from, arrow.to, orientation);
-              return <line key={`${arrow.from}-${arrow.to}-${index}`} {...points} markerEnd={`url(#${arrowMarkerId})`} />;
-            })}
+            {(["outline", "core"] as const).map(layer => <g key={layer} className={`arrow-${layer}`}>
+              {arrows.map((arrow, index) => <line key={index} {...arrowLine(arrow.from, arrow.to, orientation)}
+                markerEnd={`url(#${arrowMarkerId}-${layer})`} />)}
+            </g>)}
           </svg>
         )}
         </div>

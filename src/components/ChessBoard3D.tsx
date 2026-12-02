@@ -1,3 +1,4 @@
+import { type Message, useI18n, localizeKnown } from "../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Square } from "chess.js";
 import * as THREE from "three";
@@ -14,9 +15,10 @@ export function ChessBoard3D(props: Props) {
   const { fen, orientation = "w", disabled = false, onMove, onFallback } = props;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<View | null>(null);
+  const { t, locale } = useI18n();
   const [selection, setSelection] = useState<{ fen: string; square: Square } | null>(null);
   const selected = selection?.fen === fen ? selection.square : null;
-  const [status, setStatus] = useState("正在加载本地 3D 棋子…");
+  const [status, setStatus] = useState<Message>("Loading local 3D pieces…");
   const [failed, setFailed] = useState(false);
   const [hovered, setHovered] = useState("");
   const chess = useMemo(() => new Chess(fen), [fen]);
@@ -48,7 +50,7 @@ export function ChessBoard3D(props: Props) {
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false }); }
     catch {
       setFailed(true);
-      setStatus("此设备无法启动 WebGL，仍可使用 2D 棋盘。");
+      setStatus("WebGL is unavailable on this device. Switch to the 2D board.");
       return;
     }
     let disposed = false;
@@ -58,7 +60,7 @@ export function ChessBoard3D(props: Props) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.95;
-    renderer.domElement.setAttribute("aria-label", "3D chess position. Drag to orbit, scroll to zoom.");
+
     renderer.domElement.setAttribute("role", "img");
     element.append(renderer.domElement);
     const scene = new THREE.Scene();
@@ -243,11 +245,11 @@ export function ChessBoard3D(props: Props) {
           normalized.scale.setScalar(0.30);
           prototypes[type as keyof typeof CLASSIC_PIECE_NODES] = normalized;
         }
-        setStatus("本地模型已就绪");
+        setStatus("Local models ready");
         update();
-      } catch { setFailed(true); setStatus("3D 棋子加载失败，请切换到 2D 棋盘。"); }
+      } catch { setFailed(true); setStatus("3D pieces failed to load. Switch to the 2D board."); }
     }, undefined, () => {
-      if (!disposed) { setFailed(true); setStatus("3D 棋子加载失败，请切换到 2D 棋盘。"); }
+      if (!disposed) { setFailed(true); setStatus("3D pieces failed to load. Switch to the 2D board."); }
     });
     const raycaster = new THREE.Raycaster();
     let pointerDown: [number, number] | null = null;
@@ -267,7 +269,7 @@ export function ChessBoard3D(props: Props) {
     const move = (event: PointerEvent) => setHovered(hit(event) ?? "");
     const cancel = () => { pointerDown = null; };
     const contextLost = (event: Event) => {
-      event.preventDefault(); setFailed(true); setStatus("3D 图形上下文已丢失，请切换到 2D 棋盘。");
+      event.preventDefault(); setFailed(true); setStatus("WebGL context lost. Switch to the 2D board.");
     };
     renderer.domElement.addEventListener("pointerdown", down, true);
     renderer.domElement.addEventListener("pointerup", up);
@@ -305,20 +307,24 @@ export function ChessBoard3D(props: Props) {
   useEffect(() => { view.current?.update(); }, [fen, selected, props.arrows, props.evidenceSquares]);
   useEffect(() => { view.current?.reset(); }, [orientation]);
 
+  useEffect(() => {
+    host.current?.querySelector("canvas")?.setAttribute("aria-label", t("3D chess position. Drag to orbit, scroll to zoom."));
+  }, [locale, t]);
+
   return <div className="board-3d-frame">
     <div className="board-3d-stage" ref={host} />
     <div className="board-3d-toolbar">
-      <span>{failed ? status : hovered ? `当前格 ${hovered}` : status}</span>
-      <button type="button" onClick={() => view.current?.reset()}>重置视角</button>
-      {failed && <button type="button" onClick={onFallback}>返回 2D</button>}
+      <span>{!failed && hovered ? t("Square {square}", { square: hovered }) : t(status)}</span>
+      <button type="button" onClick={() => view.current?.reset()}>{t("Reset view")}</button>
+      {failed && <button type="button" onClick={onFallback}>{t("Return to 2D")}</button>}
     </div>
-    <p className="board-3d-hint">点击棋子再点击目标格走子 · 拖动旋转 · 滚轮缩放</p>
-    <details className="board-3d-keyboard"><summary>键盘走子 / 局面坐标</summary>
-      <div role="grid" aria-label="3D chess keyboard controls">
+    <p className="board-3d-hint">{t("Click to move · Drag to orbit · Scroll to zoom")}</p>
+    <details className="board-3d-keyboard"><summary>{t("Keyboard moves / coordinates")}</summary>
+      <div role="grid" aria-label={t("3D chess keyboard controls")}>
         {squares.map((square, index) => {
           const piece = chess.get(square);
           return <button key={square} type="button" role="gridcell" disabled={disabled}
-            aria-label={`${square}${piece ? `, ${piece.color === "w" ? "white" : "black"} ${PIECE_NAMES[piece.type]}` : ""}`}
+            aria-label={`${square}${piece ? `, ${t(piece.color === "w" ? "white" : "black")} ${localizeKnown(PIECE_NAMES[piece.type])}` : ""}`}
             aria-selected={selected === square} className={targets.includes(square) ? "is-target" : ""}
             onClick={() => choose(square)} onKeyDown={event => {
               const delta = ({ ArrowRight: 1, ArrowLeft: -1, ArrowDown: 8, ArrowUp: -8 } as Record<string, number>)[event.key];

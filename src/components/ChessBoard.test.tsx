@@ -103,3 +103,19 @@ describe("ChessBoard", () => {
     expect(onMove).toHaveBeenCalledWith("e2", "e4");
   });
 });
+
+it("layers last move, check and evidence without obscuring selection or arrow outlines", () => {
+  const moves = [{ from: "e3", to: "e2" }];
+  const { container, unmount } = render(<ChessBoard fen="4k3/8/8/8/8/8/4r3/4K3 w - - 0 1"
+    lastMove={moves[0]} arrows={moves} evidenceSquares={["e1"]} />);
+  expect(container.querySelectorAll(".square-last-move")).toHaveLength(2);
+  for (const square of ["e3", "e2"]) expect(screen.getByRole("gridcell", { name: new RegExp("^" + square) }).querySelector(".square-last-move")).toBeTruthy();
+  const king = screen.getByRole("gridcell", { name: "e1, white king" });
+  fireEvent.click(king);
+  expect(king).toHaveClass("is-selected", "is-check", "is-evidence");
+  expect(king).toHaveAttribute("data-in-check", "true");
+  expect(king.querySelector(".square-check")).toBeTruthy();
+  expect(container.querySelectorAll("marker[overflow='visible']")).toHaveLength(2);
+  expect(container.querySelector(".arrow-outline + .arrow-core line")).toBeTruthy();
+  unmount();
+});

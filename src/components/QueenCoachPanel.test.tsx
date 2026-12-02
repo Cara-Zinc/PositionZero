@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { resetLocale } from "../lib/i18n";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueenAnalysis, QueenMoveReview, QueenPolicy } from "../types";
 import type { QueenCoachActions, QueenCoachState } from "../lib/useQueenCoach";
@@ -132,6 +133,8 @@ describe("QueenCoachPanel", () => {
       />,
     );
 
+    expect(screen.queryByText(/LC0 expectation/i)).toBeNull();
+    expect(screen.queryByLabelText(/White wins/i)).toBeNull();
     expect(screen.queryByText("CANDIDATE MOVES")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /1 · which piece/i }));
     expect(actions.setHintLevel).toHaveBeenCalledWith(1);
@@ -247,4 +250,88 @@ describe("QueenCoachPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /explain top 3/i }));
     expect(actions.explain).toHaveBeenCalledWith(["f8e7", "f8c5", "g8f6"]);
   });
+});
+
+it("localizes the connection state and keeps the card action in the footer", () => {
+  resetLocale("zh");
+  const { unmount } = render(<QueenCoachPanel fen={ITALIAN_BLACK}
+    coach={makeState({ connection: "initializing", message: "Loading weights in English" })}
+    actions={makeActions()} insight={null} onPlayMove={vi.fn()} onPlayLine={vi.fn()} onMakeCard={vi.fn()} canMakeCard={false} />);
+  expect(screen.getByText("初始化")).toHaveClass("state-starting");
+  expect(screen.getByText(/正在 GPU 上加载/)).toBeVisible();
+  expect(screen.queryByText("Loading weights in English")).toBeNull();
+  expect(screen.getByRole("button", { name: "制作训练卡" }).closest("footer")).toBeTruthy();
+  unmount();
+});
+
+it("localizes waiting estimates and latency seconds consistently in Chinese", () => {
+  resetLocale("zh");
+  const { rerender, unmount } = render(<QueenCoachPanel fen={ITALIAN_BLACK}
+    coach={makeState({
+      mode: "explore",
+      analysisJob: { startedAt: Date.now() },
+      lastMove: { uci: "d7d5", san: "d5", fenBefore: ITALIAN_BLACK, historyBefore: [] },
+      lastMoveJob: { startedAt: Date.now() },
+    })}
+    actions={makeActions()} insight={null} onPlayMove={vi.fn()} onPlayLine={vi.fn()} onMakeCard={vi.fn()} canMakeCard />);
+  expect(screen.getByText(/通常需 45–60 秒/)).toBeVisible();
+  expect(screen.getByText(/通常需 60–80 秒/)).toBeVisible();
+
+  rerender(<QueenCoachPanel fen={ITALIAN_BLACK}
+    coach={makeState({ mode: "explore", analysis: ANALYSIS })}
+    actions={makeActions()} insight={null} onPlayMove={vi.fn()} onPlayLine={vi.fn()} onMakeCard={vi.fn()} canMakeCard />);
+  expect(screen.getByText("180 词元 · 12 秒")).toBeVisible();
+  unmount();
+});
+
+it("switches the assessment, plan and all three move reviews together without losing notation or paragraphs", () => {
+  resetLocale("zh");
+  const coach = makeState({
+    mode: "explore",
+    analysis: { ...ANALYSIS, analysis: "14...Be7 prepares to castle kingside (+0.35).\n\nBlack controls the center." },
+    explanations: { f8c5: D5_REVIEW },
+    lastMove: { uci: "d7d5", san: "d5", fenBefore: ITALIAN_BLACK, historyBefore: [] },
+    lastMoveReview: D5_REVIEW, lastMoveBestReview: D5_REVIEW,
+  });
+  const { unmount } = render(<QueenCoachPanel fen={ITALIAN_BLACK} coach={coach} actions={makeActions()} insight={null}
+    onPlayMove={vi.fn()} onPlayLine={vi.fn()} onMakeCard={vi.fn()} canMakeCard />);
+  expect(screen.getByText("局势均衡。")).toBeVisible();
+  expect(screen.getByText("14...Be7 准备短易位 (+0.35)。")).toBeVisible();
+  expect(screen.getAllByText("白方在 d5 吃子并抢先攻击马。")).toHaveLength(3);
+  const plan = screen.getByText("2 ¶").closest("details")!;
+  fireEvent.click(within(plan).getByRole("button", { name: "原文" }));
+  expect(screen.getByText("Equal position.")).toBeVisible();
+  expect(screen.getByText("14...Be7 prepares to castle kingside (+0.35).")).toBeVisible();
+  expect(screen.getAllByText(D5_REVIEW.analysis)).toHaveLength(3);
+  expect(screen.getByText("2 ¶")).toBeVisible();
+  fireEvent.click(within(plan).getByRole("button", { name: "译文" }));
+  expect(screen.getByText("黑方控制中心。")).toBeVisible();
+  unmount();
+});
+
+it("renders original English scores intact when splitting a single paragraph", () => {
+  const text = "14...Be7 is +0.35. A quiet move.";
+  const { unmount } = render(<QueenCoachPanel fen={ITALIAN_BLACK} coach={makeState({ mode: "explore", analysis: { ...ANALYSIS, analysis: text } })}
+    actions={makeActions()} insight={null} onPlayMove={vi.fn()} onPlayLine={vi.fn()} onMakeCard={vi.fn()} canMakeCard />);
+  expect(screen.getByText(text)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /original|translation/i })).toBeNull();
+  unmount();
+});
+
+it("keeps a local toggle when only the last move review or terminal assessment is available", () => {
+  resetLocale("zh");
+  const props = { fen: ITALIAN_BLACK, actions: makeActions(), insight: null, onPlayMove: vi.fn(),
+    onPlayLine: vi.fn(), onMakeCard: vi.fn(), canMakeCard: true };
+  const coach = makeState({ lastMoveReview: D5_REVIEW,
+    lastMove: { uci: "d7d5", san: "d5", fenBefore: ITALIAN_BLACK, historyBefore: [] } });
+  const view = render(<QueenCoachPanel {...props} coach={coach} />);
+  const review = view.container.querySelector("details.coach-reasoning")!;
+  fireEvent.click(review.querySelector("summary")!);
+  fireEvent.click(within(review as HTMLElement).getByRole("button", { name: "原文" }));
+  expect(screen.getByText(D5_REVIEW.analysis)).toBeVisible();
+  view.rerender(<QueenCoachPanel {...props} coach={makeState({ policy: { ...POLICY, is_terminal: true, outcome: "1-0" },
+    analysis: { ...ANALYSIS, evaluation: { text: "Checkmate in 0.", root_pov: "-M0", winrate: 0 } } })} />);
+  fireEvent.click(screen.getByRole("button", { name: "译文" }));
+  expect(screen.getByText("0 步将杀。")).toBeVisible();
+  view.unmount();
 });
