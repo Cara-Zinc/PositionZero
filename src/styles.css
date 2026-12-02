@@ -124,7 +124,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .new-position { min-height: 54px; text-transform: uppercase; font-size: 10px; font-weight: 700; }
 .new-position:hover { color: var(--paper); background: var(--ink); }
 
-.laboratory { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(510px, 1fr) minmax(305px, 390px); overflow: hidden; }
+.laboratory { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(510px, 1fr) minmax(330px, 420px); overflow: hidden; }
 .board-column { --study-width: 700px; overflow: auto; min-width: 0; padding: clamp(20px, 3vw, 44px); background: var(--paper); }
 .position-heading { width: min(100%, var(--study-width, 700px)); margin: 0 auto 18px; display: flex; align-items: end; justify-content: space-between; gap: 15px; }
 .position-heading h1 { margin: 5px 0 0; font: 500 clamp(22px, 2.2vw, 34px)/1 "Iowan Old Style", Georgia, serif; }
@@ -236,43 +236,114 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .engine-state { padding: 5px 7px; border: 1px solid var(--ink); font-size: 8px; text-transform: uppercase; }
 .engine-state.state-thinking { color: var(--paper); background: var(--ink); animation: pulse 1.2s steps(2, end) infinite; }
 .engine-state.state-error { border-style: double; border-width: 3px; }
-.depth-controls { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--ink); }
-.depth-controls button { height: 38px; border-right: 1px solid var(--ink); font-size: 9px; text-transform: uppercase; }
-.depth-controls button:last-child { border-right: 0; }
-.depth-controls button:hover, .depth-controls button.is-active { color: var(--paper); background: var(--ink); }
 .engine-settings { border-bottom: 1px solid var(--ink); }
 .engine-settings summary { min-height: 38px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 9px; font-weight: 800; text-transform: uppercase; list-style-position: inside; }
 .engine-settings summary span { opacity: .52; font-size: 7px; letter-spacing: .06em; }
 .engine-settings[open] summary { color: var(--paper); background: var(--ink); }
-.engine-settings-grid { padding: 12px 14px 4px; display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.engine-settings-grid label { display: grid; gap: 5px; font-size: 8px; text-transform: uppercase; }
-.engine-settings-grid input { width: 100%; height: 30px; padding: 0 7px; border: 1px solid var(--ink); color: var(--ink); background: var(--paper); font: 11px "SF Mono", monospace; }
-.engine-settings p { margin: 2px 14px 10px; font: 11px/1.35 "Iowan Old Style", Georgia, serif; opacity: .68; }
 .settings-apply { width: calc(100% - 28px); min-height: 34px; margin: 0 14px 13px; border: 1px solid var(--ink); font-size: 8px; font-weight: 800; text-transform: uppercase; }
 .settings-apply:hover { color: var(--paper); background: var(--ink); }
 .engine-notice { margin: 14px; padding: 10px; border: 3px double var(--ink); font-size: 10px; line-height: 1.5; }
 .engine-notice button { display: block; margin-top: 10px; padding: 6px 8px; border: 1px solid var(--ink); font-size: 8px; font-weight: 800; text-transform: uppercase; }
 .engine-notice button:hover { color: var(--paper); background: var(--ink); }
-.variation-list { border-bottom: 1px solid var(--ink); }
-.variation { min-height: 102px; display: grid; grid-template-columns: 36px 1fr; border-bottom: 1px solid var(--ink); }
-.variation:last-child { border-bottom: 0; }
-.variation-rank { display: grid; place-items: center; border-right: 1px solid var(--ink); font-size: 9px; writing-mode: vertical-rl; }
-.variation-main { min-width: 0; padding: 12px 13px; }
-.variation-topline { display: flex; align-items: baseline; justify-content: space-between; }
-.variation-topline strong { font: 600 18px/1 "Iowan Old Style", Georgia, serif; }
-.score { padding: 3px 5px; color: var(--paper); background: var(--ink); font-size: 11px; font-weight: 800; }
-.variation p { margin: 9px 0; font: 12px/1.5 "Iowan Old Style", Georgia, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.variation small { font-size: 8px; opacity: .64; }
-.variation-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.variation-meta button { padding: 4px 6px; border: 1px solid var(--ink); font-size: 8px; text-transform: uppercase; }
-.variation-meta button:hover { color: var(--paper); background: var(--ink); }
-.empty-analysis { padding: 38px 18px; text-align: center; }
-.empty-analysis span { font-size: 10px; font-weight: 800; }
-.empty-analysis p { font: 13px/1.4 "Iowan Old Style", Georgia, serif; }
-.coach-block { padding: 18px; min-height: 160px; border-bottom: 1px solid var(--ink); }
-.coach-block h3 { margin: 15px 0 8px; font-size: 13px; letter-spacing: .04em; }
-.coach-block p { margin: 0 0 12px; font: 16px/1.48 "Iowan Old Style", Georgia, serif; }
-.coach-block small { font-size: 8px; text-transform: uppercase; }
+
+/* Queen teaching coach panel */
+.coach-modes { display: grid; grid-template-columns: repeat(2, 1fr); border-bottom: 1px solid var(--ink); }
+.coach-modes button { height: 38px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+.coach-modes button + button { border-left: 1px solid var(--ink); }
+.coach-modes button:hover, .coach-modes button.is-active { color: var(--paper); background: var(--ink); }
+
+.coach-section { padding: 14px 16px; border-bottom: 1px solid var(--ink); display: grid; gap: 10px; }
+.coach-section h3 { margin: 0; font: 600 18px/1.15 "Iowan Old Style", Georgia, serif; }
+.coach-section h3 small { font: 400 9px "SF Mono", monospace; opacity: .66; text-transform: uppercase; }
+.coach-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.coach-section-head small { font-size: 8px; text-transform: uppercase; opacity: .68; }
+
+.coach-offline p { margin: 0 0 6px; font-size: 11px; line-height: 1.45; }
+.coach-offline code { padding: 1px 4px; background: color-mix(in srgb, var(--ink) 10%, var(--paper)); font-size: 9px; word-break: break-all; }
+.coach-muted { margin: 0; font: 13px/1.45 "Iowan Old Style", Georgia, serif; color: color-mix(in srgb, var(--ink) 78%, var(--paper)); }
+.coach-eval { margin: 2px 0 0; font: 13px/1.45 "Iowan Old Style", Georgia, serif; }
+.coach-eval b { margin-right: 6px; padding: 2px 5px; font: 700 10px "SF Mono", monospace; color: var(--paper); background: var(--ink); }
+.coach-hint { margin: 0; padding: 7px 9px; border-left: 3px solid var(--ink); background: color-mix(in srgb, var(--ink) 6%, var(--paper)); font-size: 11px; line-height: 1.45; }
+.coach-error { margin: 0; padding: 7px 9px; border: 3px double var(--ink); font-size: 10px; line-height: 1.4; }
+.coach-motif { margin: 0; padding: 8px 10px; border: 1px solid var(--ink); background: color-mix(in srgb, var(--ink) 5%, var(--paper)); font: 13px/1.4 "Iowan Old Style", Georgia, serif; }
+.coach-motif b { display: block; margin-bottom: 3px; font: 800 8px "SF Mono", monospace; letter-spacing: .12em; text-transform: uppercase; }
+
+.wdl { display: grid; gap: 5px; }
+.wdl-bar { height: 12px; display: flex; border: 1px solid var(--ink); overflow: hidden; }
+.wdl-white { background: var(--paper); min-width: 0; }
+.wdl-draw {
+  min-width: 0;
+  border-inline: 1px solid var(--ink);
+  background: repeating-linear-gradient(-45deg, var(--paper) 0 3px, color-mix(in srgb, var(--ink) 45%, var(--paper)) 3px 5px);
+}
+.wdl-black { background: var(--ink); min-width: 0; }
+.wdl-legend { display: flex; justify-content: space-between; font-size: 8px; text-transform: uppercase; letter-spacing: .04em; opacity: .78; }
+
+.verdict { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border: 1px solid var(--ink); font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+.verdict b { font-weight: 900; }
+.verdict-best, .verdict-blunder { color: var(--paper); background: var(--ink); }
+.verdict-good { background: color-mix(in srgb, var(--ink) 8%, var(--paper)); }
+.verdict-inaccuracy { border-style: dashed; }
+.verdict-mistake { border-width: 3px; border-style: double; }
+
+.hint-ladder { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--ink); }
+.hint-ladder button { min-height: 36px; padding: 4px 6px; font-size: 8px; font-weight: 700; text-transform: uppercase; }
+.hint-ladder button + button { border-left: 1px solid var(--ink); }
+.hint-ladder button:hover:not(:disabled) { color: var(--paper); background: var(--ink); }
+
+.coach-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.coach-button { min-height: 36px; padding: 0 12px; border: 1px solid var(--ink); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; justify-self: start; }
+.coach-button:hover:not(:disabled) { color: var(--paper); background: var(--ink); }
+.coach-link { padding: 3px 7px; border: 1px solid var(--ink); font-size: 8px; font-weight: 700; text-transform: uppercase; }
+.coach-link:hover:not(:disabled) { color: var(--paper); background: var(--ink); }
+
+.coach-waiting { padding: 9px 11px; border: 1px solid var(--ink); background: color-mix(in srgb, var(--ink) 5%, var(--paper)); display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.coach-waiting strong { display: block; font-size: 10px; }
+.coach-waiting small { display: block; font-size: 8px; opacity: .68; text-transform: uppercase; }
+.coach-waiting button { padding: 4px 8px; border: 1px solid var(--ink); font-size: 8px; text-transform: uppercase; }
+.coach-waiting button:hover { color: var(--paper); background: var(--ink); }
+.coach-spinner { width: 14px; height: 14px; border: 2px solid color-mix(in srgb, var(--ink) 25%, var(--paper)); border-top-color: var(--ink); border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.candidate { display: grid; grid-template-columns: 32px minmax(0, 1fr); border: 1px solid var(--ink); background: var(--paper); }
+.candidate-rank { display: grid; place-items: center; border-right: 1px solid var(--ink); font-size: 9px; font-weight: 700; writing-mode: vertical-rl; }
+.candidate-main { min-width: 0; padding: 10px 11px; display: grid; gap: 7px; }
+.candidate-topline { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.candidate-topline strong { font: 600 17px/1 "Iowan Old Style", Georgia, serif; }
+.candidate-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag { padding: 2px 5px; border: 1px solid var(--ink); font: 700 7px/1.2 "SF Mono", monospace; font-style: normal; text-transform: uppercase; }
+.tag-strong { color: var(--paper); background: var(--ink); }
+.tag-plain { border-color: color-mix(in srgb, var(--ink) 45%, var(--paper)); opacity: .82; }
+.candidate-prob { height: 3px; background: color-mix(in srgb, var(--ink) 14%, var(--paper)); overflow: hidden; }
+.candidate-prob span { display: block; height: 100%; background: var(--ink); }
+.candidate-actions { display: flex; gap: 6px; }
+.candidate-actions button { padding: 4px 8px; border: 1px solid var(--ink); font-size: 8px; font-weight: 700; text-transform: uppercase; }
+.candidate-actions button:hover:not(:disabled) { color: var(--paper); background: var(--ink); }
+
+.review-body { margin-top: 2px; padding-top: 8px; border-top: 1px dashed color-mix(in srgb, var(--ink) 45%, var(--paper)); display: grid; gap: 7px; }
+.review-topline { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.review-score { font-size: 9px; font-weight: 700; }
+.review-reply { margin: 0; font: 13px/1.4 "Iowan Old Style", Georgia, serif; }
+.coach-compare { margin-top: 4px; padding: 9px 10px; border: 1px solid var(--ink); background: color-mix(in srgb, var(--ink) 4%, var(--paper)); display: grid; gap: 6px; }
+
+.line-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.line-chips li button, .line-chips li span { display: inline-block; padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--ink) 50%, var(--paper)); font: 500 12px/1.2 "Iowan Old Style", Georgia, serif; }
+.line-chips li button:hover { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+
+.coach-reasoning { border: 1px solid color-mix(in srgb, var(--ink) 35%, var(--paper)); background: color-mix(in srgb, var(--ink) 3%, var(--paper)); }
+.coach-reasoning summary { padding: 7px 10px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+.coach-reasoning summary span { opacity: .6; }
+.coach-reasoning[open] summary { border-bottom: 1px solid color-mix(in srgb, var(--ink) 25%, var(--paper)); }
+.coach-reasoning p { margin: 0; padding: 9px 10px; font: 14px/1.55 "Iowan Old Style", Georgia, serif; }
+.coach-reasoning p + p { border-top: 1px dotted color-mix(in srgb, var(--ink) 25%, var(--paper)); }
+
+.coach-toggle { display: flex; align-items: center; gap: 8px; font-size: 10px; cursor: pointer; }
+.coach-toggle input { width: 14px; height: 14px; margin: 0; accent-color: var(--ink); }
+.coach-url { padding: 12px 14px 14px; display: grid; gap: 9px; }
+.coach-url label { display: grid; gap: 5px; font-size: 8px; text-transform: uppercase; }
+.coach-url input { width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--ink); color: var(--ink); background: var(--paper); font: 11px "SF Mono", monospace; }
+.coach-url .settings-apply { width: 100%; margin: 0; }
+
 .primary-action { min-height: 48px; padding: 0 15px; color: var(--paper); background: var(--ink); border: 1px solid var(--ink); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
 .primary-action:hover:not(:disabled) { color: var(--ink); background: var(--paper); }
 .analysis-panel > .primary-action { width: calc(100% - 28px); margin: 14px; }
@@ -324,8 +395,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .side-picker > button strong { font: 600 15px "Iowan Old Style", Georgia, serif; }
 
 .review-layout { --paper: #f4f6f1; --ink: #28332f; height: 100%; display: grid; grid-template-columns: minmax(330px, .7fr) minmax(500px, 1fr); grid-template-rows: 58px 1fr; color: var(--ink); background: var(--paper); }
+.review-layout.is-inverted, .review-complete.is-inverted { --paper: #1b2421; --ink: #d9e4de; }
 .review-header { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; padding: 0 20px; border-bottom: 1px solid var(--ink); font-size: 10px; }
-.review-copy { min-height: 0; padding: clamp(35px, 6vw, 90px); border-right: 1px solid var(--ink); display: flex; flex-direction: column; align-items: flex-start; }
+.review-copy { min-height: 0; padding: clamp(35px, 6vw, 90px); border-right: 1px solid var(--ink); display: flex; flex-direction: column; align-items: flex-start; overflow: auto; }
 .review-copy .card-stamp { margin-bottom: auto; padding: 7px 9px; color: var(--paper); background: var(--ink); }
 .review-copy h1 { margin: 12px 0; font: 500 clamp(34px, 5vw, 72px)/.94 "Iowan Old Style", Georgia, serif; }
 .review-copy > p { max-width: 440px; font: 17px/1.5 "Iowan Old Style", Georgia, serif; }
@@ -333,7 +405,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .review-board { min-height: 0; padding: clamp(24px, 5vw, 70px); display: grid; place-items: center; }
 .review-result { width: 100%; margin-top: 20px; padding: 14px; border: 3px double var(--ink); display: grid; gap: 7px; }
 .review-result.is-correct { color: var(--paper); background: var(--ink); }
-.review-result span { font-size: 9px; }
+.review-result.is-wrong { background: color-mix(in srgb, var(--ink) 8%, var(--paper)); }
+.review-result.is-revealed { border-style: dashed; border-width: 1px; }
+.review-result span { font-size: 11px; }
 .grade-actions { width: 100%; margin-top: 12px; display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--ink); }
 .grade-actions button { min-height: 64px; display: grid; place-content: center; gap: 5px; border-right: 1px solid var(--ink); font-size: 10px; text-transform: uppercase; }
 .grade-actions button:last-child { border: 0; }
@@ -348,7 +422,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 /* A perspective board benefits from a wide viewport, not a taller square.
    Native macOS fullscreen changes the viewport, so no fullscreen API is needed. */
 @media (min-width: 1100px) {
-  .laboratory.has-3d-board { grid-template-columns: minmax(0, 1fr) minmax(305px, 390px); }
+  .laboratory.has-3d-board { grid-template-columns: minmax(0, 1fr) minmax(330px, 420px); }
   .board-column.is-3d { --study-width: 1150px; padding: clamp(20px, 2vw, 32px); }
   .is-3d .board-3d-stage, .is-3d .board-3d-loading {
     aspect-ratio: auto;
@@ -365,7 +439,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
   .workspace { grid-template-columns: 1fr; }
   .study-index { position: fixed; left: 0; top: 58px; bottom: 0; width: 250px; transform: translateX(-101%); transition: transform 150ms steps(3, end); }
   .study-index.is-open { transform: translateX(0); box-shadow: 12px 0 0 var(--ink); }
-  .laboratory { grid-template-columns: minmax(480px, 1fr) 320px; }
+  .laboratory { grid-template-columns: minmax(480px, 1fr) 340px; }
 }
 
 @media (max-width: 800px) {

@@ -3,20 +3,12 @@
 Position Zero's bundled and runtime dependencies remain governed by their own
 licenses.
 
-## Stockfish 18
+## Queen chess teaching model (external HTTP service)
 
-- Project: https://github.com/official-stockfish/Stockfish
-- Release tag: `sf_18`, commit `cb3d4ee`
-- Binary: `stockfish-macos-m1-apple-silicon`
-- Release archive SHA-256:
-  `4d77c4aa3ad9bd1ea8111f2ac5a4620fe7ebf998d6893bf828d49ccd579c8cb0`
-- License: GNU General Public License v3.0
-- Exact release source:
-  https://github.com/official-stockfish/Stockfish/releases/tag/sf_18
-
-The complete GPL text is stored at `third_party/stockfish/Copying.txt`. Any
-future distribution must keep the license and provide the corresponding source
-or a durable pointer to the exact source used to produce the binary.
+- Project: https://huggingface.co/princeton-nlp/queen_pawn-8
+- Architecture: SmolLM3-3B + Flamingo cross-attention + LC0 BT5 encoder/policy/WDL heads
+- Position Zero does not bundle Queen model weights; it communicates over HTTP
+  with a user-managed Queen API server (`server/queen-api`).
 
 ## Chess position recognition
 

@@ -1,17 +1,21 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Color, type Square } from "chess.js";
-import { AnalysisPanel } from "./components/AnalysisPanel";
 import { AnalysisTimeline } from "./components/AnalysisTimeline";
 import { BackgroundMusic } from "./components/BackgroundMusic";
 import { BoardStylePicker } from "./components/BoardStylePicker";
 import { ChessBoard } from "./components/ChessBoard";
 import { ImportDialog } from "./components/ImportDialog";
 import { LogoMark } from "./components/LogoMark";
+import { QueenCoachPanel } from "./components/QueenCoachPanel";
 import { ReviewView } from "./components/ReviewView";
 import { applyBoardVariables, useThemeId } from "./lib/appearance";
-import { explainLine, expectation } from "./lib/coach";
+import { explainLine } from "./lib/coach";
 import { clampAnalysisCursor, cursorForStudy, fenAtCursor, movesThroughCursor } from "./lib/analysisHistory";
-import { analyzePosition, getEngineStatus, initializeEngine, restartEngine } from "./lib/engine";
+import { isAbortError, queenPolicy } from "./lib/queen";
+import {
+  historyAt, lineFromUci, mergeCandidates, principalLine, recommendedMove, severityFromLoss,
+} from "./lib/teaching";
+import { useQueenCoach, type CoachMove } from "./lib/useQueenCoach";
 import { epdKey, findOpening, loadOpeningBook, type OpeningRecord } from "./lib/openings";
 import {
   addPlayerAlias, clearAnalysisCache, dueCards, gradeCard, listCards, listPlayerAliases,
@@ -19,25 +23,15 @@ import {
 } from "./lib/storage";
 import { resolvePalette, resolveTheme } from "./lib/themes";
 import type {
-  AnalysisLine, EngineProfileName, EngineSettings, EngineStatus, ImportedGame, MoveEvaluation,
-  ReviewGrade, Severity, Study, TrainingCard,
+  ImportedGame, ImportedMove, MoveEvaluation, QueenPolicy, ReviewGrade, Study, TrainingCard,
 } from "./types";
 
 const START_FEN = new Chess().fen();
 const ChessBoard3D = lazy(() => import("./components/ChessBoard3D").then(module => ({ default: module.ChessBoard3D })));
-const EMPTY_ENGINE: EngineStatus = {
-  state: "starting", engineName: null, currentJobId: null, message: "Starting local engine…",
-};
 
 function now(): string { return new Date().toISOString(); }
 function pz(number: number): string { return `PZ—${number.toString().padStart(4, "0")}`; }
 
-function severity(loss: number, mate = false): Severity {
-  if (mate || loss >= 0.25) return "blunder";
-  if (loss >= 0.12) return "mistake";
-  if (loss >= 0.05) return "inaccuracy";
-  return "info";
-}
 
 function makeTransientStudy(): Study {
   const timestamp = now();
@@ -51,9 +45,6 @@ function makeTransientStudy(): Study {
 export default function App() {
   const [studies, setStudies] = useState<Study[]>([]);
   const [current, setCurrent] = useState<Study>(makeTransientStudy);
-  const [lines, setLines] = useState<AnalysisLine[]>([]);
-  const [engine, setEngine] = useState<EngineStatus>(EMPTY_ENGINE);
-  const [profile, setProfile] = useState<EngineProfileName>("quick");
   const [orientation, setOrientation] = useState<Color>("w");
   const [boardMode, setBoardMode] = useState<"2d" | "3d">("2d");
   const [inverted, setInverted] = useState(false);
@@ -69,10 +60,17 @@ export default function App() {
   const [opening, setOpening] = useState<OpeningRecord | null>(null);
   const themeId = useThemeId();
   const appRef = useRef<HTMLDivElement>(null);
-  const fenRef = useRef(current.currentFen);
-  const engineRef = useRef(engine);
-  const analysisSequence = useRef(0);
   const saveTimer = useRef<number | null>(null);
+  const currentIdRef = useRef(current.id);
+  const scanControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    currentIdRef.current = current.id;
+    scanControllerRef.current?.abort();
+    scanControllerRef.current = null;
+    setScanProgress(null);
+    setEvaluations({});
+  }, [current.id]);
 
   const currentGame = useMemo<ImportedGame | null>(() => current.originalPgn ? {
     id: current.sourceGameId || current.id,
@@ -82,16 +80,45 @@ export default function App() {
     startFen: current.rootFen,
     moves: current.moveTree,
   } : null, [current]);
-  const best = lines[0];
-  const insight = useMemo(() => explainLine(current.currentFen, best), [current.currentFen, best]);
-  const arrows = useMemo(() => lines.slice(0, 3).flatMap((line) => line.pvUci[0]
-    ? [{ from: line.pvUci[0].slice(0, 2), to: line.pvUci[0].slice(2, 4) }] : []), [lines]);
+  const cursor = clampAnalysisCursor(selectedPly, current.moveTree.length);
+  const history = useMemo(
+    () => historyAt(current.rootFen, current.moveTree, cursor),
+    [current.rootFen, current.moveTree, cursor],
+  );
+  const lastMove = useMemo<CoachMove | null>(() => {
+    const move = cursor > 0 ? current.moveTree[cursor - 1] : undefined;
+    if (!move || move.fenAfter !== current.currentFen) return null;
+    return {
+      uci: move.uci, san: move.san, fenBefore: move.fenBefore,
+      historyBefore: historyAt(current.rootFen, current.moveTree, cursor - 1),
+    };
+  }, [current.rootFen, current.moveTree, current.currentFen, cursor]);
+  const [coach, coachActions] = useQueenCoach(current.currentFen, history, lastMove);
+  const revealed = coach.mode === "explore" || coach.hintLevel >= 3;
+  const recommended = recommendedMove(coach.policy, coach.analysis);
+  const plan = principalLine(coach.analysis);
+  const planKey = plan.join(" ");
+  const insight = useMemo(() => {
+    if (!revealed || !recommended) return null;
+    return explainLine(current.currentFen, lineFromUci(planKey ? planKey.split(" ") : [recommended.uci]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealed, current.currentFen, recommended?.uci, planKey]);
+  // Solve mode keeps the board clean until the student asks: hint 1 marks the
+  // piece, hint 2 draws the candidate set, the answer adds Queen's line.
+  const arrows = useMemo(() => {
+    if (!revealed && coach.hintLevel < 2) return [];
+    return mergeCandidates(coach.policy, coach.analysis, 3).slice(0, 3)
+      .map((candidate) => ({ from: candidate.uci.slice(0, 2), to: candidate.uci.slice(2, 4) }));
+  }, [revealed, coach.hintLevel, coach.policy, coach.analysis]);
+  const evidenceSquares = useMemo(() => {
+    if (revealed) return insight?.evidenceSquares ?? [];
+    return coach.hintLevel >= 1 && recommended ? [recommended.uci.slice(0, 2)] : [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealed, insight, coach.hintLevel, recommended?.uci]);
   const suggestions = useMemo(() => Object.values(evaluations)
     .filter((evaluation) => evaluation.severity !== "info")
     .sort((a, b) => b.loss - a.loss)
     .slice(0, 3), [evaluations]);
-
-  useEffect(() => { engineRef.current = engine; }, [engine]);
 
   // Day palette on the document: every board in the app, including the review
   // and screenshot dialogs, inherits the chosen skin from these variables.
@@ -105,18 +132,6 @@ export default function App() {
     if (appRef.current) applyBoardVariables(resolvePalette(resolveTheme(themeId), inverted), appRef.current);
   }, [themeId, inverted]);
 
-  const bootEngine = useCallback(async (): Promise<void> => {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        setEngine(await initializeEngine());
-        return;
-      } catch (error) {
-        setEngine((state) => ({ ...state, state: "error", message: error instanceof Error ? error.message : String(error) }));
-        await new Promise((resolve) => window.setTimeout(resolve, 500 * (attempt + 1)));
-      }
-    }
-  }, []);
-
   useEffect(() => {
     Promise.all([listStudies(), listCards()]).then(([loadedStudies, loadedCards]) => {
       setStudies(loadedStudies);
@@ -126,66 +141,13 @@ export default function App() {
         setSelectedPly(cursorForStudy(loadedStudies[0]));
       }
     });
-    void bootEngine();
-    const monitor = window.setInterval(() => {
-      if (engineRef.current.state === "thinking" || engineRef.current.state === "starting") return;
-      void getEngineStatus().then((status) => {
-        setEngine(status);
-        if (status.state === "stopped" || status.state === "error") {
-          return restartEngine().then(setEngine).catch((error) => setEngine((state) => ({
-            ...state, state: "error", message: error instanceof Error ? error.message : String(error),
-          })));
-        }
-        return undefined;
-      }).catch(() => undefined);
-    }, 3000);
-    return () => window.clearInterval(monitor);
-  }, [bootEngine]);
-
-  useEffect(() => { fenRef.current = current.currentFen; }, [current.currentFen]);
+  }, []);
 
   useEffect(() => {
     let live = true;
     findOpening(current.currentFen).then((record) => { if (live) setOpening(record); }).catch(() => setOpening(null));
     return () => { live = false; };
   }, [current.currentFen]);
-
-  const runAnalysis = useCallback(async (timeLimitMs: number, nextProfile: EngineProfileName = "quick", settings?: EngineSettings) => {
-    const requestedFen = fenRef.current;
-    const sequence = ++analysisSequence.current;
-    setProfile(nextProfile);
-    setEngine((state) => ({ ...state, state: "thinking", message: null }));
-    try {
-      const result = await analyzePosition({
-        fen: requestedFen,
-        profile: nextProfile,
-        multiPv: nextProfile === "scan" ? 1 : 3,
-        timeLimitMs,
-        threads: settings?.threads,
-        hashMb: settings?.hashMb,
-        depth: settings?.depth || undefined,
-      }, (partial) => {
-        if (analysisSequence.current === sequence && fenRef.current === requestedFen) setLines(partial);
-      });
-      if (analysisSequence.current === sequence && fenRef.current === requestedFen) {
-        setLines(result.lines);
-        setEngine((state) => ({ ...state, state: "ready", currentJobId: null, message: null }));
-      }
-    } catch (error) {
-      if (analysisSequence.current === sequence) {
-        setEngine((state) => ({ ...state, state: "error", message: error instanceof Error ? error.message : String(error) }));
-      }
-    }
-  }, []);
-
-  const engineAvailable = engine.state === "ready" || engine.state === "thinking";
-
-  useEffect(() => {
-    setLines([]);
-    if (!engineAvailable) return;
-    const timer = window.setTimeout(() => void runAnalysis(1_000, "quick"), 220);
-    return () => window.clearTimeout(timer);
-  }, [current.currentFen, engineAvailable, runAnalysis]);
 
   function persist(next: Study): void {
     setCurrent(next);
@@ -195,39 +157,47 @@ export default function App() {
     saveTimer.current = window.setTimeout(() => void saveStudy(next), 180);
   }
 
-  function movePiece(from: Square, to: Square, promotion: "q" | "r" | "b" | "n" = "q"): boolean {
+  /** Plays `ucis` from the current cursor, replacing any later plies. */
+  function applyMoves(ucis: string[]): ImportedMove[] {
     const chess = new Chess(current.currentFen);
-    let move: ReturnType<Chess["move"]>;
-    try {
-      move = chess.move({ from, to, promotion });
-    } catch {
-      return false;
-    }
-    if (!move) return false;
-    const cursor = clampAnalysisCursor(selectedPly, current.moveTree.length);
     const branch = movesThroughCursor(current.moveTree, cursor);
-    const importedMove = {
-      ply: branch.length + 1,
-      color: move.color,
-      san: move.san,
-      uci: `${from}${to}${move.promotion || ""}`,
-      fenBefore: current.currentFen,
-      fenAfter: chess.fen(),
-      comments: [], nags: [],
-    };
-    persist({ ...current, currentFen: chess.fen(), moveTree: [...branch, importedMove], updatedAt: now() });
-    setSelectedPly(branch.length + 1);
+    const played: ImportedMove[] = [];
+    for (const uci of ucis) {
+      const fenBefore = chess.fen();
+      let move: ReturnType<Chess["move"]>;
+      try {
+        move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || "q" });
+      } catch {
+        break;
+      }
+      if (!move) break;
+      played.push({
+        ply: branch.length + played.length + 1,
+        color: move.color,
+        san: move.san,
+        uci: `${move.from}${move.to}${move.promotion || ""}`,
+        fenBefore,
+        fenAfter: chess.fen(),
+        comments: [], nags: [],
+      });
+    }
+    if (!played.length) return played;
+    persist({ ...current, currentFen: chess.fen(), moveTree: [...branch, ...played], updatedAt: now() });
+    setSelectedPly(branch.length + played.length);
     setEvaluations({});
-    return true;
+    return played;
   }
 
-  function playEngineMove(uci: string): void {
-    if (uci.length < 4) return;
-    movePiece(
-      uci.slice(0, 2) as Square,
-      uci.slice(2, 4) as Square,
-      (uci[4] || "q") as "q" | "r" | "b" | "n",
-    );
+  /** A move the student makes on the board. If auto-ask is enabled in Explore mode, Queen also reviews it in full. */
+  function movePiece(from: Square, to: Square): boolean {
+    const piece = new Chess(current.currentFen).get(from);
+    const promotes = piece?.type === "p" && (to[1] === "8" || to[1] === "1");
+    const [move] = applyMoves([`${from}${to}${promotes ? "q" : ""}`]);
+    if (!move) return false;
+    if (coach.autoAsk && coach.mode === "explore" && coach.connection === "ready") {
+      coachActions.reviewMove({ uci: move.uci, san: move.san, fenBefore: move.fenBefore, historyBefore: history });
+    }
+    return true;
   }
 
   async function prepareGame(game: ImportedGame): Promise<void> {
@@ -288,54 +258,91 @@ export default function App() {
     });
   }
 
+  /**
+   * Whole-game scan with Queen's LC0 BT5 value head (milliseconds per position):
+   * flags moves whose expected score dropped. Queen explains a flagged move on demand.
+   */
   async function scanGame(): Promise<void> {
     if (!currentGame || scanProgress !== null) return;
+    const studyId = current.id;
+    const controller = new AbortController();
+    scanControllerRef.current?.abort();
+    scanControllerRef.current = controller;
     setEvaluations({});
     setScanProgress(0);
     const positions = [currentGame.startFen, ...currentGame.moves.map((move) => move.fenAfter)];
     const book: Record<string, OpeningRecord> = await loadOpeningBook().catch(() => ({}));
+    if (controller.signal.aborted || currentIdRef.current !== studyId) return;
     const firstNonBook = positions.findIndex((fen) => !book[epdKey(fen)]);
     const analysisStart = Math.max(0, firstNonBook < 0 ? positions.length - 1 : firstNonBook - 1);
-    const results: Array<AnalysisLine[] | null> = Array(positions.length).fill(null);
-    for (let index = analysisStart; index < positions.length; index += 1) {
-      const result = await analyzePosition({ fen: positions[index], profile: "scan", multiPv: 1, timeLimitMs: 350 });
-      results[index] = result.lines;
-      setScanProgress((index + 1) / positions.length);
-    }
+    const results: Array<QueenPolicy | null> = Array(positions.length).fill(null);
+    let done = 0;
+    let failure: unknown = null;
+    const queue = positions.map((_, index) => index).filter((index) => index >= analysisStart);
+    const total = Math.max(1, queue.length);
+    const worker = async () => {
+      for (let index = queue.shift(); index !== undefined; index = queue.shift()) {
+        if (controller.signal.aborted) return;
+        try {
+          results[index] = await queenPolicy(
+            positions[index],
+            positions.slice(Math.max(0, index - 7), index),
+            8,
+            controller.signal,
+          );
+        } catch (error) {
+          if (!isAbortError(error)) failure = error;
+        }
+        done += 1;
+        if (!controller.signal.aborted && currentIdRef.current === studyId) {
+          setScanProgress(Math.min(1, done / total));
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    if (controller.signal.aborted || currentIdRef.current !== studyId) return;
     const next: Record<number, MoveEvaluation> = {};
+    const playerTag = current.tags.find((tag) => tag.startsWith("player:")) || "player:both";
     currentGame.moves.forEach((move, index) => {
-      const playerTag = current.tags.find((tag) => tag.startsWith("player:")) || "player:both";
       if (playerTag !== "player:both" && playerTag !== `player:${move.color}`) return;
-      if (!results[index] || !results[index + 1]) return;
-      const before = expectation(results[index]![0]);
-      const after = 1 - expectation(results[index + 1]![0]);
-      const loss = Math.max(0, before - after);
+      const before = results[index];
+      const after = results[index + 1];
+      if (!before?.lc0_wdl || !after) return;
+      const expectationBefore = before.lc0_wdl.expected_score;
+      const mated = after.is_terminal && after.outcome !== "1/2-1/2";
+      const expectationAfter = after.is_terminal
+        ? (mated ? 1 : 0.5)
+        : after.lc0_wdl ? 1 - after.lc0_wdl.expected_score : expectationBefore;
+      const loss = Math.max(0, expectationBefore - expectationAfter);
       next[move.ply] = {
         ply: move.ply,
-        expectationBefore: before,
-        expectationAfter: after,
+        expectationBefore,
+        expectationAfter,
         loss,
-        severity: severity(loss, results[index + 1]![0]?.mateIn !== null && after === 0),
-        bestMove: results[index]![0]?.pvUci[0] ?? null,
-        lines: results[index]!,
+        severity: severityFromLoss(loss),
+        bestMove: before.lc0_top_moves[0]?.uci ?? null,
+        bestMoveSan: before.lc0_top_moves[0]?.san ?? null,
       };
     });
+    if (scanControllerRef.current === controller) scanControllerRef.current = null;
     setEvaluations(next);
     setScanProgress(null);
-    await runAnalysis(1_000, "quick");
+    if (failure && !Object.keys(next).length) window.alert(`Scan failed: ${failure instanceof Error ? failure.message : String(failure)}`);
   }
 
   async function makeCard(): Promise<void> {
-    if (!best || current.id === "transient") return;
-    const topExpectation = expectation(best);
-    const acceptedMoves = lines.filter((line) => topExpectation - expectation(line) <= 0.02)
-      .map((line) => line.pvUci[0]).filter(Boolean);
+    if (!recommended || current.id === "transient") return;
+    const accepted = new Set([recommended.uci]);
+    for (const move of coach.analysis?.promising_moves ?? []) {
+      if ((move.lc0_prob ?? 0) >= 0.2) accepted.add(move.uci);
+    }
     const timestamp = now();
     const card: TrainingCard = {
       id: crypto.randomUUID(), studyId: current.id, promptFen: current.currentFen,
-      acceptedMoves: acceptedMoves.length ? acceptedMoves : [best.pvUci[0]],
-      forcingLine: best.pvUci.slice(0, 4), motifTags: [insight.motif], dueAt: timestamp,
-      intervalDays: 0, lapses: 0, createdAt: timestamp, updatedAt: timestamp,
+      acceptedMoves: [...accepted],
+      forcingLine: (plan.length ? plan : [recommended.uci]).slice(0, 4),
+      motifTags: [insight?.motif ?? (coach.analysis ? "QUEEN PLAN" : "LC0 POLICY")],
+      dueAt: timestamp, intervalDays: 0, lapses: 0, createdAt: timestamp, updatedAt: timestamp,
     };
     await saveCard(card);
     setCards((items) => [card, ...items]);
@@ -361,7 +368,7 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
-  if (reviewCards) return <ReviewView cards={reviewCards} studies={studies} onGrade={applyGrade} onExit={() => setReviewCards(null)} />;
+  if (reviewCards) return <ReviewView cards={reviewCards} studies={studies} inverted={inverted} onGrade={applyGrade} onExit={() => setReviewCards(null)} />;
 
   return <div className={inverted ? "app is-inverted" : "app"} ref={appRef}>
     <header className="app-header">
@@ -388,7 +395,7 @@ export default function App() {
             <small>{study.sourceType} · {study.tags[0] || "unclassified"}</small>
           </button>)}
         </div>
-        <div className="index-footer"><button type="button" className="new-position" onClick={() => setImportOpen(true)}>＋ New material</button><button type="button" onClick={() => void clearAnalysisCache()}>Clear cache</button></div>
+        <div className="index-footer"><button type="button" className="new-position" onClick={() => setImportOpen(true)}>＋ New material</button><button type="button" onClick={() => { coachActions.clearCache(); void clearAnalysisCache(); }}>Clear cache</button></div>
       </aside>
 
       <main className={`laboratory${boardMode === "3d" ? " has-3d-board" : ""}`}>
@@ -396,7 +403,7 @@ export default function App() {
           <div className="position-heading">
             <div><span className="card-stamp">{current.id === "transient" ? "PZ—ZERO" : pz(current.cardNumber)}</span><h1>{current.title}</h1>{opening && <small className="opening-name">{opening.eco} / {opening.name}</small>}</div>
             <div className="position-actions">
-              {currentGame && <button type="button" onClick={scanGame} disabled={scanProgress !== null}>{scanProgress === null ? "Scan game" : `${Math.round(scanProgress * 100)}%`}</button>}
+              {currentGame && <button type="button" onClick={scanGame} disabled={scanProgress !== null || coach.connection !== "ready"} title="Flag mistakes with Queen's LC0 value head">{scanProgress === null ? "Scan game" : `${Math.round(scanProgress * 100)}%`}</button>}
               {current.originalPgn && <button type="button" onClick={exportPgn}>Export PGN</button>}
             </div>
           </div>
@@ -406,8 +413,8 @@ export default function App() {
             {boardMode === "3d" && <span>经典套装 · 本地模型</span>}
           </div>
           {boardMode === "3d" ? <Suspense fallback={<div className="board-3d-loading" role="status">正在准备 3D 棋盘…</div>}>
-            <ChessBoard3D fen={current.currentFen} orientation={orientation} onMove={movePiece} arrows={arrows} evidenceSquares={insight.evidenceSquares} onFallback={() => setBoardMode("2d")} />
-          </Suspense> : <ChessBoard fen={current.currentFen} orientation={orientation} onMove={movePiece} arrows={arrows} evidenceSquares={insight.evidenceSquares} />}
+            <ChessBoard3D fen={current.currentFen} orientation={orientation} onMove={movePiece} arrows={arrows} evidenceSquares={evidenceSquares} onFallback={() => setBoardMode("2d")} />
+          </Suspense> : <ChessBoard fen={current.currentFen} orientation={orientation} onMove={movePiece} arrows={arrows} evidenceSquares={evidenceSquares} />}
           <div className="board-turn" role="status">
             <strong>{new Chess(current.currentFen).turn() === "w" ? "WHITE TO MOVE" : "BLACK TO MOVE"}</strong>
             <span>{boardMode === "3d" ? "Click to move · Drag to orbit · Scroll to zoom" : "Click a piece, then a marked square — or drag it."}</span>
@@ -417,16 +424,27 @@ export default function App() {
           {suggestions.length > 0 && <div className="card-suggestions">
             <span className="eyebrow">CARD CANDIDATES</span>
             {suggestions.map((candidate) => <button type="button" key={candidate.ply} onClick={() => {
+              // Open the position right after the move so the coach reviews it.
               const moveIndex = current.moveTree.findIndex((move) => move.ply === candidate.ply);
-              choosePly(Math.max(0, moveIndex >= 0 ? moveIndex : candidate.ply - 1));
+              choosePly(moveIndex >= 0 ? moveIndex + 1 : candidate.ply);
             }}>
-              <strong>PLY {candidate.ply}</strong><span>{candidate.severity} · −{Math.round(candidate.loss * 100)}% expectation</span><i>Open →</i>
+              <strong>PLY {candidate.ply}</strong><span>{candidate.severity} · −{Math.round(candidate.loss * 100)}% expectation{candidate.bestMoveSan ? ` · better ${candidate.bestMoveSan}` : ""}</span><i>Review →</i>
             </button>)}
           </div>}
           <label className="study-notes"><span className="eyebrow">YOUR NOTE</span><textarea value={current.notes} onChange={(event) => persist({ ...current, notes: event.target.value, updatedAt: now() })} placeholder="What pattern should you recognize next time?" /></label>
         </section>
 
-        <AnalysisPanel status={engine} lines={lines} insight={insight} activeProfile={profile} onDeepen={(time, settings) => runAnalysis(time, time <= 1_000 ? "quick" : "deep", settings)} onPlayMove={playEngineMove} onRestart={() => void restartEngine().then(setEngine)} onMakeCard={makeCard} canMakeCard={Boolean(best && current.id !== "transient")} />
+        <QueenCoachPanel
+          fen={current.currentFen}
+          coach={coach}
+          actions={coachActions}
+          insight={insight}
+          onPlayMove={(uci) => void applyMoves([uci])}
+          onPlayLine={(ucis) => void applyMoves(ucis)}
+          onUndoLastMove={cursor > 0 ? () => choosePly(cursor - 1) : undefined}
+          onMakeCard={makeCard}
+          canMakeCard={Boolean(recommended && current.id !== "transient")}
+        />
       </main>
     </div>
 

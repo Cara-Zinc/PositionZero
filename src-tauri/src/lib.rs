@@ -1,47 +1,4 @@
-mod engine;
-
-use engine::{AnalysisRequest, EngineStatus, UciEngineManager};
-use tauri::{Manager, State};
 use tauri_plugin_sql::{Migration, MigrationKind};
-
-#[tauri::command]
-async fn engine_initialize(
-    app: tauri::AppHandle,
-    manager: State<'_, UciEngineManager>,
-) -> Result<EngineStatus, String> {
-    manager.initialize(app).await
-}
-
-#[tauri::command]
-async fn engine_analyze(
-    app: tauri::AppHandle,
-    request: AnalysisRequest,
-    manager: State<'_, UciEngineManager>,
-) -> Result<String, String> {
-    manager.analyze(&app, request).await
-}
-
-#[tauri::command]
-async fn engine_stop(
-    app: tauri::AppHandle,
-    job_id: Option<String>,
-    manager: State<'_, UciEngineManager>,
-) -> Result<(), String> {
-    manager.stop(&app, job_id).await
-}
-
-#[tauri::command]
-async fn engine_get_status(manager: State<'_, UciEngineManager>) -> Result<EngineStatus, String> {
-    Ok(manager.status().await)
-}
-
-#[tauri::command]
-async fn engine_restart(
-    app: tauri::AppHandle,
-    manager: State<'_, UciEngineManager>,
-) -> Result<EngineStatus, String> {
-    manager.restart(app).await
-}
 
 fn migrations() -> Vec<Migration> {
     vec![Migration {
@@ -126,39 +83,24 @@ fn migrations() -> Vec<Migration> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
-        .manage(UciEngineManager::default())
-        .plugin(tauri_plugin_shell::init())
+    tauri::Builder::default()
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations("sqlite:position-zero.db", migrations())
                 .build(),
         )
-        .setup(|app| {
-            #[cfg(target_os = "macos")]
-            engine::install_power_observers(
-                app.handle().clone(),
-                app.state::<UciEngineManager>().inner().clone(),
-            );
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            engine_initialize,
-            engine_analyze,
-            engine_stop,
-            engine_get_status,
-            engine_restart
-        ])
-        .build(tauri::generate_context!())
+        .run(tauri::generate_context!())
         .expect("error while running POSITION ZERO");
-    app.run(|app_handle, event| {
-        if matches!(
-            event,
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-        ) {
-            app_handle
-                .state::<UciEngineManager>()
-                .terminate_now("POSITION ZERO is exiting.");
-        }
-    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::migrations;
+
+    #[test]
+    fn registers_initial_schema_migration() {
+        let items = migrations();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].version, 1);
+    }
 }

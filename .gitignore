@@ -5,7 +5,13 @@ src-tauri/target
 src-tauri/gen
 public/models/*.onnx
 public/ort/*.wasm
-src-tauri/binaries/stockfish-aarch64-apple-darwin
+
+# Python / Queen API server artifacts
+__pycache__/
+*.py[cod]
+.venv/
+server/queen-api/queen_pawn-8/
+server/queen-api/*.log
 
 # Local data and optional background tracks
 .env

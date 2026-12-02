@@ -1,13 +1,11 @@
 import { isTauri } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
-import type { AnalysisLine, AnalysisRequest, ReviewGrade, Study, TrainingCard } from "../types";
+import type { ReviewGrade, Study, TrainingCard } from "../types";
 import { scheduleReview } from "./srs";
 
 const STUDIES_KEY = "position-zero.studies";
 const CARDS_KEY = "position-zero.cards";
 let dbPromise: Promise<Database> | null = null;
-const memoryAnalysisCache = new Map<string, AnalysisLine[]>();
-const ENGINE_FINGERPRINT = "stockfish-18-cb3d4ee-apple-silicon";
 const CACHE_SOFT_LIMIT = 256 * 1024 * 1024;
 
 function db(): Promise<Database> {
@@ -149,46 +147,42 @@ export async function gradeCard(card: TrainingCard, grade: ReviewGrade): Promise
   return scheduled;
 }
 
-async function cacheKey(request: AnalysisRequest): Promise<string> {
-  const raw = `${request.fen}|${ENGINE_FINGERPRINT}|${request.multiPv}|${request.timeLimitMs}`;
-  const bytes = new TextEncoder().encode(raw);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
+export async function clearAnalysisCache(): Promise<void> {
+  memoryQueenCache.clear();
+  if (isTauri()) await (await db()).execute("DELETE FROM analysis_cache");
 }
 
-export async function getCachedAnalysis(request: AnalysisRequest): Promise<AnalysisLine[] | null> {
-  if (!isTauri()) {
-    return memoryAnalysisCache.get(await cacheKey(request)) ?? null;
-  }
+/* Queen explanations are slow to produce (~1 min of GPU time), so they share the
+   analysis cache table under their own fingerprint and survive restarts. */
+const QUEEN_FINGERPRINT = "queen_pawn-8";
+const memoryQueenCache = new Map<string, unknown>();
+
+export async function getCachedQueen<T>(key: string): Promise<T | null> {
+  if (memoryQueenCache.has(key)) return memoryQueenCache.get(key) as T;
+  if (!isTauri()) return null;
   const database = await db();
-  const rows = await database.select<Array<{ cache_key: string; lines: string }>>(
-    `SELECT cache_key, lines FROM analysis_cache
-     WHERE fen = ? AND engine_fingerprint = ? AND multi_pv >= ? AND time_limit_ms >= ?
-     ORDER BY time_limit_ms ASC LIMIT 1`,
-    [request.fen, ENGINE_FINGERPRINT, request.multiPv, request.timeLimitMs],
+  const rows = await database.select<Array<{ lines: string }>>(
+    "SELECT lines FROM analysis_cache WHERE cache_key = ? AND engine_fingerprint = ? LIMIT 1",
+    [key, QUEEN_FINGERPRINT],
   );
-  const hit = rows[0];
-  if (!hit) return null;
-  await database.execute("UPDATE analysis_cache SET accessed_at = ? WHERE cache_key = ?", [new Date().toISOString(), hit.cache_key]);
-  return JSON.parse(hit.lines) as AnalysisLine[];
+  if (!rows[0]) return null;
+  void database.execute("UPDATE analysis_cache SET accessed_at = ? WHERE cache_key = ?", [new Date().toISOString(), key]);
+  const value = JSON.parse(rows[0].lines) as T;
+  memoryQueenCache.set(key, value);
+  return value;
 }
 
-export async function putCachedAnalysis(request: AnalysisRequest, lines: AnalysisLine[]): Promise<void> {
-  const key = await cacheKey(request);
-  if (!isTauri()) {
-    memoryAnalysisCache.set(key, lines);
-    return;
-  }
+export async function putCachedQueen(key: string, fen: string, kind: string, value: unknown): Promise<void> {
+  memoryQueenCache.set(key, value);
+  if (!isTauri()) return;
   const database = await db();
-  const serialized = JSON.stringify(lines);
+  const serialized = JSON.stringify(value);
   const timestamp = new Date().toISOString();
   await database.execute(
     `INSERT OR REPLACE INTO analysis_cache
       (cache_key, fen, engine_fingerprint, profile, multi_pv, time_limit_ms, lines, size_bytes, created_at, accessed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [key, request.fen, ENGINE_FINGERPRINT, request.profile, request.multiPv,
-      request.timeLimitMs, serialized, new TextEncoder().encode(serialized).byteLength,
-      timestamp, timestamp],
+     VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?)`,
+    [key, fen, QUEEN_FINGERPRINT, kind, serialized, new TextEncoder().encode(serialized).byteLength, timestamp, timestamp],
   );
   const totals = await database.select<Array<{ total: number }>>("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM analysis_cache");
   if ((totals[0]?.total ?? 0) > CACHE_SOFT_LIMIT) {
@@ -196,11 +190,6 @@ export async function putCachedAnalysis(request: AnalysisRequest, lines: Analysi
       "DELETE FROM analysis_cache WHERE cache_key IN (SELECT cache_key FROM analysis_cache ORDER BY accessed_at ASC LIMIT 250)",
     );
   }
-}
-
-export async function clearAnalysisCache(): Promise<void> {
-  memoryAnalysisCache.clear();
-  if (isTauri()) await (await db()).execute("DELETE FROM analysis_cache");
 }
 
 export async function listPlayerAliases(): Promise<string[]> {
